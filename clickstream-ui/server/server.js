@@ -16,6 +16,11 @@
 
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import jwt from 'jsonwebtoken';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -23,16 +28,85 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+dotenv.config({ path: path.join(__dirname, '..', '..', '.env') });
+
 const app = express();
-app.use(cors());
-app.use(express.json());
 
 // ── CONFIGURATION & ENVIRONMENT VARIABLES ─────────────────────────────────────
 const PORT = Number(process.env.PORT) || 4000;
 const NAMENODE_URL = process.env.NAMENODE_URL || process.env.NAMENODE || 'http://localhost:9870';
 const DATA_DIR = process.env.DATA_DIR || null;
-const DEMO_USER = process.env.DEMO_USER || 'admin';
-const DEMO_PASS = process.env.DEMO_PASS || 'clickstream123';
+const DEMO_USER = process.env.DEMO_USER || '';
+const DEMO_PASS = process.env.DEMO_PASS || '';
+const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS ||
+  'http://localhost:4000,http://localhost:5173,http://127.0.0.1:4000,http://127.0.0.1:5173'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        connectSrc: ["'self'", ...ALLOWED_ORIGINS]
+      }
+    }
+  })
+);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin not allowed by CORS'));
+    },
+    credentials: true
+  })
+);
+app.use(express.json());
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many login attempts. Please try again later.' }
+});
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+// Protect all /api/* routes except /health and /login with JWT verification
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/login') {
+    return next();
+  }
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return res.status(401).json({ ok: false, error: 'Authentication required' });
+  }
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
+    return next();
+  } catch {
+    return res.status(401).json({ ok: false, error: 'Invalid or expired token' });
+  }
+});
 
 // Fixed schema taxonomy from project facts
 const CATEGORIES = ['Electronics', 'Fashion', 'Home', 'Sports', 'Books'];
@@ -801,14 +875,17 @@ app.get('/api/metrics', (_req, res) => {
   });
 });
 
-// 10. Backward-Compatible Demo Auth
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if (username === DEMO_USER && password === DEMO_PASS) {
-    res.json({ ok: true, token: 'demo-token-' + Date.now(), username });
-  } else {
-    res.status(401).json({ ok: false, error: 'Invalid username or password' });
+// 10. JWT Auth Login (rate-limited, env-only credentials)
+app.post('/api/login', loginLimiter, (req, res) => {
+  if (!DEMO_USER || !DEMO_PASS) {
+    return res.status(503).json({ ok: false, error: 'Server authentication credentials not configured' });
   }
+  const { username = '', password = '' } = req.body || {};
+  if (safeEqual(username, DEMO_USER) && safeEqual(password, DEMO_PASS)) {
+    const token = jwt.sign({ sub: DEMO_USER, role: 'analyst' }, JWT_SECRET, { expiresIn: '2h' });
+    return res.json({ ok: true, token, username: DEMO_USER });
+  }
+  return res.status(401).json({ ok: false, error: 'Invalid username or password' });
 });
 
 // ── SINGLE-PORT PRODUCTION STATIC ASSET SERVING ───────────────────────────────

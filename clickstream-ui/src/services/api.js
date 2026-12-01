@@ -7,7 +7,22 @@ const API_BASE = import.meta.env.VITE_API || (typeof window !== 'undefined' && w
 
 async function fetchJson(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
-  const response = await fetch(url, options);
+  const token = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('clickstream_token') : null;
+  const headers = {
+    ...(options.headers || {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {})
+  };
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('clickstream_token');
+      sessionStorage.removeItem('clickstream_user');
+    }
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      window.location.replace('/login');
+    }
+    throw new Error('Authentication required');
+  }
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} fetching ${endpoint}`);
   }

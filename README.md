@@ -187,10 +187,11 @@ In the AWS EC2 Console, configure Inbound Rules for your Security Group:
 
 | Type | Protocol | Port Range | Source | Description |
 |---|---|---|---|---|
-| Custom TCP | TCP | `8501` | `0.0.0.0/0` | Streamlit Dashboard |
-| Custom TCP | TCP | `9870` | `0.0.0.0/0` | Hadoop NameNode Web UI |
-| Custom TCP | TCP | `8088` | `0.0.0.0/0` | YARN ResourceManager UI |
-| SSH | TCP | `22` | `0.0.0.0/0` | Remote Terminal Access |
+| Custom TCP | TCP | `4000` | `0.0.0.0/0` | Clickstream React Dashboard & Auth API (public) |
+| Custom TCP | TCP | `8501` | `0.0.0.0/0` | Streamlit Dashboard (public, if enabled) |
+| Custom TCP | TCP | `9870` | `<YOUR_IP>/32` | Hadoop NameNode Web UI (restricted to admin IP) |
+| Custom TCP | TCP | `8088` | `<YOUR_IP>/32` | YARN ResourceManager UI (restricted to admin IP) |
+| SSH | TCP | `22` | `<YOUR_IP>/32` | Remote Terminal Access (restricted to admin IP) |
 
 ### 2. Server Setup Commands (Ubuntu 22.04 LTS)
 
@@ -321,7 +322,7 @@ The Node.js Express server exposes clean, JSON endpoints that ingest Hadoop `par
 | `/api/hourly` | `GET` | 24-hour diurnal traffic curve with peak traffic hour identification | Hadoop `part-00000` / Fallback |
 | `/api/funnel` | `GET` | Conversion funnel stages (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`) with drop-off analytics | Hadoop `part-00000` / Fallback |
 | `/api/cluster` | `GET` | Real-time NameNode JMX probe (Active DataNodes, Capacity, Under-replicated blocks) with failover simulation | Hadoop JMX / Simulated |
-| `/api/login` | `POST` | Demo session authentication (`admin` / `clickstream123`) | Auth |
+| `/api/login` | `POST` | JWT authentication using `DEMO_USER` / `DEMO_PASS` from `.env` (rate-limited) | Auth |
 
 ---
 

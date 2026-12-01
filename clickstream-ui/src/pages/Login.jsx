@@ -6,17 +6,11 @@ const HeroScene3D = lazy(() => import('../components/HeroScene3D.jsx'));
 const API = import.meta.env.VITE_API || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:4000' : '');
 
 export default function Login() {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('clickstream123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-
-  const handleFillDemo = (u = 'admin', p = 'clickstream123') => {
-    setUsername(u);
-    setPassword(p);
-    setError('');
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -118,15 +112,7 @@ export default function Login() {
 
           <footer className="login-card-footer">
             <p className="demo-credentials-note">
-              <span>Demo credentials:</span>
-              <button
-                type="button"
-                className="credential-chip"
-                onClick={() => handleFillDemo('admin', 'clickstream123')}
-                title="Click to auto-fill demo credentials"
-              >
-                <code>admin</code> / <code>clickstream123</code>
-              </button>
+              <span>Authenticate using credentials configured in your server <code>.env</code>.</span>
             </p>
           </footer>
         </div>

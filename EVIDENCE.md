@@ -104,3 +104,35 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
 1. **Distributed Storage, Single-Node Compute:** The cluster has **2 HDFS DataNodes** (`datanode1`, `datanode2`) for replicated block storage, but only **1 YARN NodeManager** (`nodemanager`), all running on one Docker host. Storage is distributed across two workers, while compute containers execute on a single NodeManager and share host CPU/disk.
 2. **Single NameNode (Master SPOF):** There is no Standby NameNode or ZooKeeper Quorum Journal setup; if `namenode` fails, HDFS metadata becomes unavailable until restarted.
 3. **Batch Processing & Synthetic Data:** Clicks are generated synthetically (`generate_data.py`) and processed in batch MapReduce jobs rather than streamed in real time.
+
+---
+
+## 🔒 Phase 4: Security Hardening (Express JWT, Helmet, CORS, Rate Limit, EC2 Firewall)
+
+### 1. Changes Implemented
+- **Express (`clickstream-ui/server/server.js`):**
+  - Added `helmet` security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, CSP).
+  - Restricted CORS via `ALLOWED_ORIGINS` (`http://localhost:4000`, `http://localhost:5173`, `http://127.0.0.1:4000`, `http://127.0.0.1:5173`).
+  - Removed hardcoded fallback credentials; `DEMO_USER` and `DEMO_PASS` load exclusively from `.env` via `dotenv`, using constant-time comparison (`crypto.timingSafeEqual`).
+  - Protected all `/api/*` endpoints except `/api/health` and `/api/login` with server-verified `jsonwebtoken` (`Authorization: Bearer <token>`).
+  - Added `express-rate-limit` on `POST /api/login` (`10` attempts per `15` minutes).
+- **React Client (`Login.jsx`, `services/api.js`):**
+  - Removed prefilled credentials and demo credential auto-fill chip from `Login.jsx`.
+  - Updated `fetchJson()` in `services/api.js` to attach the JWT `Bearer` header and redirect to `/login` on `401`.
+- **EC2 Security Group (`README.md`):**
+  - Restricted SSH (`22`), Hadoop NameNode UI (`9870`), and YARN ResourceManager UI (`8088`) to `<YOUR_IP>/32` (never `0.0.0.0/0`); only dashboard ports (`4000` / `8501`) remain public.
+
+### 2. Verification Outputs
+- **Frontend Build (`npm --prefix clickstream-ui run build`):** `dist/` built cleanly in `896ms` (Exit Code `0`).
+- **Live Express Security Probe (port `4099`):**
+  ```text
+  health_status: 200 helmet_nosniff: nosniff x_frame: SAMEORIGIN
+  unauth_summary_status: 401
+  bad_cors_status: 500 acao: null
+  good_cors_acao: http://localhost:5173
+  login_status: 200 jwt_segments: 3
+  auth_summary_status: 200
+  rate_limit_status: 429
+  ```
+- **`.env` Tracking Check:** `.env` remains untracked (`git status` confirms `.env` is ignored).
+- **Status:** **PASS**
