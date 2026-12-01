@@ -32,6 +32,7 @@ export default function Login() {
 
       sessionStorage.setItem('clickstream_token', data.token);
       sessionStorage.setItem('clickstream_user', data.username || username);
+      sessionStorage.setItem('clickstream_role', data.role || 'analyst');
       navigate('/home', { replace: true });
     } catch (err) {
       setError(err.message || 'Unable to connect to authentication server');

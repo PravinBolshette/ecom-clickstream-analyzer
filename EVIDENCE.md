@@ -336,3 +336,29 @@ Internet / Host Browser (Public IP)
 | Public-only client (`172.28.1.x`) | `datanode1..3` (`172.28.2.11-.13`) | `9864, 9866 / TCP` | **DENY** | `internal: true` network isolation |
 | `dashboard-api` (`172.28.2.40`) | `namenode` (`172.28.2.10`) | `9870 / TCP` | **ALLOW** | Private Subnet SG (App → NameNode JMX) |
 | Private nodes (`172.28.2.0/24`) | `namenode`, `resourcemanager`, `datanode*` | `9000, 8032, 9866 / TCP` | **ALLOW** | Intra-VPC Data-Tier Security Group |
+
+---
+
+## 🪪 Syllabus Phase 4: IAM Roles & Server-Side RBAC (Unit V)
+
+### 1. Dual-Role JWT & RBAC Implementation (`auth.js`, `server.js`, `Login.jsx`, `Home.jsx`)
+- Credentials loaded from `.env` (`ADMIN_USER`/`ADMIN_PASS` → `role: 'admin'`, `ANALYST_USER`/`ANALYST_PASS` → `role: 'analyst'`) and verified via `crypto.timingSafeEqual`. No prefilled credentials in `Login.jsx`.
+- Middleware `createRequireAuth` + `requireRole('admin')` enforces RBAC server-side: `analyst` accesses business endpoints (`/api/summary`, `/api/funnel`, `/api/categories`, `/api/products`, `/api/devices`, `/api/locations`, `/api/hourly`, `/api/insights/*`); `admin` additionally accesses infrastructure/governance endpoints (`/api/cluster`, `/api/pipeline`, `/api/sla`, `/api/cost-estimate`, `/api/history`).
+- UI displays the active IAM role in the header (`admin · Cloud Architect` vs `analyst · Business User`) and hides admin-only tabs from `analyst` (defense-in-depth, enforced by server `403`).
+
+### 2. Verification Outputs
+- **Unit Tests (`node --test clickstream-ui/server/auth.test.js`):** `3` tests passed (`authenticateCredentials`, `requireAuth` `401`, `requireRole` `403`/`200`) in `290ms`.
+- **Live RBAC HTTP Verification (`http://127.0.0.1:4000`):**
+  ```text
+  1) no_token /api/cluster -> 401 {"ok":false,"error":"Authentication required"}
+  2) analyst /api/summary -> 200 source=live sessions=268132
+  3) analyst /api/cluster -> 403 {"ok":false,"error":"Forbidden: requires role [admin], current role is 'analyst'"}
+  4) admin /api/cluster -> 200 source=hadoop liveNodes=2
+  ```
+
+### 3. Shared Responsibility Model (5 Lines)
+1. **Provider / Docker & Host OS Layer:** Secures physical hardware, host kernel, Linux cgroup isolation, container runtime, and virtual bridge/VPC network enforcement (`internal: true`).
+2. **Customer — Identity & Access (IAM):** Manages `ADMIN_*`/`ANALYST_*` secrets in `.env`, rotates `JWT_SECRET`, and enforces RBAC (`401`/`403`) on sensitive infrastructure routes.
+3. **Customer — Network & Firewall Rules:** Configures VPC subnets (`public-tier` vs `private-data-tier`), keeps Hadoop/DB ports off the host, and restricts debug ports to `127.0.0.1`.
+4. **Customer — Application & API Security:** Applies Helmet HTTP headers, strict CORS allowlists, login rate-limiting, and constant-time password checks.
+5. **Customer — Data & Supply Chain:** Keeps `.env` untracked, validates MapReduce inputs/outputs, and applies `sslmode=require` when connecting to external managed DBs.

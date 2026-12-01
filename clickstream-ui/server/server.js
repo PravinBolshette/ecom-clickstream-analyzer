@@ -25,6 +25,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildAllInsights, computeProductIntelligence, computeFrequentlyBoughtTogether, subBot } from './insights.js';
+import { authenticateCredentials, createRequireAuth, requireRole } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,8 +38,6 @@ const app = express();
 const PORT = Number(process.env.PORT) || 4000;
 const NAMENODE_URL = process.env.NAMENODE_URL || process.env.NAMENODE || 'http://localhost:9870';
 const DATA_DIR = process.env.DATA_DIR || null;
-const DEMO_USER = process.env.DEMO_USER || '';
-const DEMO_PASS = process.env.DEMO_PASS || '';
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 
 const ALLOWED_ORIGINS = (
@@ -78,36 +77,14 @@ app.use(express.json());
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 25,
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Too many login attempts. Please try again later.' }
 });
 
-function safeEqual(a, b) {
-  const bufA = Buffer.from(String(a), 'utf8');
-  const bufB = Buffer.from(String(b), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
 // Protect all /api/* routes except /health and /login with JWT verification
-app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/login') {
-    return next();
-  }
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) {
-    return res.status(401).json({ ok: false, error: 'Authentication required' });
-  }
-  try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    return next();
-  } catch {
-    return res.status(401).json({ ok: false, error: 'Invalid or expired token' });
-  }
-});
+app.use('/api', createRequireAuth(JWT_SECRET));
 
 // Fixed schema taxonomy from project facts
 const CATEGORIES = ['Electronics', 'Fashion', 'Home', 'Sports', 'Books'];
@@ -775,9 +752,9 @@ app.get('/api/insights/recommendations', (_req, res) => {
   res.json({ source: ins.source, recommendations: ins.recommendations });
 });
 
-// 8. /api/cluster
+// 8. /api/cluster (admin only)
 // Live NameNode JMX probe with high-fidelity simulated fallback
-app.get('/api/cluster', async (_req, res) => {
+app.get('/api/cluster', requireRole('admin'), async (_req, res) => {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
@@ -913,15 +890,31 @@ app.get('/api/metrics', (_req, res) => {
   });
 });
 
-// 10. JWT Auth Login (rate-limited, env-only credentials)
+// 8B. /api/pipeline (admin only)
+app.get('/api/pipeline', requireRole('admin'), (_req, res) => {
+  const ins = getCachedInsights();
+  res.json({
+    source: ins.source,
+    topology: 'Private cloud compute (Docker/IaaS) + managed database (PaaS/DBaaS) + web analytics portal (SaaS)',
+    tiers: [
+      { stage: '1. Raw Data Lake Tier', tech: 'HDFS (namenode + datanodes, 16MB blocks, repl=2)', status: 'ACTIVE' },
+      { stage: '2. Batch Compute Tier', tech: 'YARN + Python Hadoop Streaming (Job 1 + Session 2A/2B + Co-purchase)', status: 'ACTIVE' },
+      { stage: '3. Structured SQL Tier', tech: 'PostgreSQL on private-data-tier (runs + curated_metrics)', status: 'CONFIGURED' },
+      { stage: '4. Analytics Portal Tier', tech: 'Express JWT Gateway + React 19 / Streamlit', status: 'ACTIVE' }
+    ]
+  });
+});
+
+// 10. JWT Auth Login (rate-limited, env-only ADMIN/ANALYST credentials)
 app.post('/api/login', loginLimiter, (req, res) => {
-  if (!DEMO_USER || !DEMO_PASS) {
-    return res.status(503).json({ ok: false, error: 'Server authentication credentials not configured' });
-  }
   const { username = '', password = '' } = req.body || {};
-  if (safeEqual(username, DEMO_USER) && safeEqual(password, DEMO_PASS)) {
-    const token = jwt.sign({ sub: DEMO_USER, role: 'analyst' }, JWT_SECRET, { expiresIn: '2h' });
-    return res.json({ ok: true, token, username: DEMO_USER });
+  const result = authenticateCredentials(username, password, process.env);
+  if (!result.configured) {
+    return res.status(503).json({ ok: false, error: 'Server IAM credentials not configured' });
+  }
+  if (result.ok) {
+    const token = jwt.sign({ sub: result.username, role: result.role }, JWT_SECRET, { expiresIn: '2h' });
+    return res.json({ ok: true, token, username: result.username, role: result.role });
   }
   return res.status(401).json({ ok: false, error: 'Invalid username or password' });
 });

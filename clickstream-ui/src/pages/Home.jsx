@@ -11,14 +11,14 @@ import BehaviorTab from './tabs/BehaviorTab.jsx';
 import ClusterTab from './tabs/ClusterTab.jsx';
 import { fetchSummary } from '../services/api.js';
 
-const TABS = [
+const ALL_TABS = [
   { id: 'tab-link-overview', path: '/home/overview', label: 'Overview', ariaControls: 'tab-overview' },
   { id: 'tab-link-pi', path: '/home/product-intelligence', label: 'Product Intelligence', ariaControls: 'tab-product-intelligence' },
   { id: 'tab-link-customers', path: '/home/customers', label: 'Customers', ariaControls: 'tab-customers' },
   { id: 'tab-link-timeloc', path: '/home/time-location', label: 'Time & Location', ariaControls: 'tab-time-location' },
   { id: 'tab-link-recs', path: '/home/recommendations', label: 'Recommendations', ariaControls: 'tab-recommendations' },
   { id: 'tab-link-categories', path: '/home/categories', label: 'Categories', ariaControls: 'tab-categories' },
-  { id: 'tab-link-cluster', path: '/home/cluster', label: 'Cluster', ariaControls: 'tab-cluster' }
+  { id: 'tab-link-cluster', path: '/home/cluster', label: 'Cluster', ariaControls: 'tab-cluster', adminOnly: true }
 ];
 
 export default function Home() {
@@ -29,6 +29,9 @@ export default function Home() {
   const navTabsRef = useRef(null);
 
   const username = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clickstream_user')) || 'analyst';
+  const role = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clickstream_role')) || 'analyst';
+  const isAdmin = role === 'admin';
+  const TABS = ALL_TABS.filter((t) => !t.adminOnly || isAdmin);
 
   useEffect(() => {
     fetchSummary()
@@ -39,6 +42,7 @@ export default function Home() {
   const handleSignOut = () => {
     sessionStorage.removeItem('clickstream_token');
     sessionStorage.removeItem('clickstream_user');
+    sessionStorage.removeItem('clickstream_role');
     navigate('/login', { replace: true });
   };
 
@@ -110,6 +114,7 @@ export default function Home() {
 
           <div className="user-profile">
             <span className="user-name">{username}</span>
+            <span className="header-badge" title="IAM Role">{role === 'admin' ? 'admin · Cloud Architect' : 'analyst · Business User'}</span>
             <button
               type="button"
               onClick={handleSignOut}
@@ -142,7 +147,7 @@ export default function Home() {
           <Route path="categories" element={<CategoriesTab />} />
           <Route path="behavior" element={<BehaviorTab />} />
           <Route path="products" element={<Navigate to="../product-intelligence" replace />} />
-          <Route path="cluster" element={<ClusterTab />} />
+          <Route path="cluster" element={isAdmin ? <ClusterTab /> : <Navigate to="../overview" replace />} />
 
           <Route path="funnel" element={<Navigate to="overview" replace />} />
           <Route path="traffic" element={<Navigate to="overview" replace />} />
