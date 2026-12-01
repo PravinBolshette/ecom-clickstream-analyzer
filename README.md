@@ -112,69 +112,32 @@ docker start datanode2
 
 ## ⚡ Step 4: Python MapReduce Streaming Jobs
 
-The MapReduce logic is implemented in modular Python scripts `mapper.py` and `reducer.py`.
+The MapReduce pipeline runs on YARN using Python 3.5.3-compatible Hadoop Streaming scripts (LF line endings, Hadoop Streaming counters, and combiner support).
 
-### 1. Mapper Logic (`mapper.py`)
-- Safely skips CSV headers and malformed lines via `try/except`.
-- Emits key-value records for:
-  - **Funnel Counts**: `FUNNEL\t<action>\t1`
-  - **Hourly Traffic**: `HOURLY\t<HH>\t1`
-  - **Product Views**: `PROD_VIEW\t<product_id>\t1`
-  - **Product Purchases**: `PROD_PURCHASE\t<product_id>\t1`
+### 1. Job 1 — Event-Level Metrics (`mapper.py` + `reducer.py`)
+- Validates lines and timestamps strictly, emitting Hadoop counters (`Clickstream,malformed_lines` and `Clickstream,bad_timestamp`) instead of silent fallbacks.
+- Uses `-combiner "python3 reducer.py"` with `-D stream.num.map.output.key.fields=2` and `-D stream.num.reduce.output.key.fields=2` to reduce shuffle volume before the final reducer.
+- Emits `<METRIC>\t<KEY>\t<VALUE>` records for `FUNNEL`, `HOURLY`, `HOURLY_PURCHASE`, `DAY_EVENTS`, `DAY_PURCHASE`, `PROD_*`, `CAT_*`, `DEVICE_*`, `LOC_*`, `CAT_IST_HOUR`, `LOC_IST_HOUR`, `LOC_CAT_*`, and `PROD_DAY_PURCHASE`.
 
-### 2. Reducer Logic (`reducer.py`)
-- Reads key-value pairs sorted by Hadoop Streaming.
-- Aggregates counts per metric type and key, outputting final lines to `part-00000`.
+### 2. Job 2A / 2B — Session Funnel, Bot Filtering & RFM (`session_*.py`)
+- **Job 2A (`session_mapper.py` + `session_reducer.py`)**: Keys by `session_id` and emits one summary line per session (stages reached, event count, duration, `user_id`, `device`, `city`, revenue, basket items, and bot flags for sessions with `>= 20` events and `> 12` events/min).
+- **Job 2B (`session_agg_mapper.py` + `session_agg_reducer.py`)**: Produces `part-sessions` with `SESSION_FUNNEL`, `BOT_FILTER`, `BOT_ADJ_*`, `SESSION_QUALITY`, `SESSION_*_CARTED`/`ABANDONED`, and per-user RFM accumulators (`USER_SESSIONS`, `USER_ORDERS`, `USER_REVENUE`, `USER_LAST_DAY`).
 
-### Terminal Execution Command on NameNode
-```bash
-# Copy mapper.py and reducer.py into NameNode
-docker cp mapper.py namenode:/tmp/mapper.py
-docker cp reducer.py namenode:/tmp/reducer.py
+### 3. Job 3 — Co-Purchase Pairs (`copurchase_mapper.py` + `reducer.py`)
+- Reads Job 2A's per-session output (excluding bot sessions) and emits `PAIR\t<P1>|<P2>\t1`, `PAIR_ITEM`, and `PAIR_BASKETS` into `part-copurchase`.
 
-# Make executable inside NameNode
-docker exec -it namenode chmod +x /tmp/mapper.py /tmp/reducer.py
-
-# Execute Hadoop Streaming MapReduce Job
-docker exec -it namenode mapred streaming \
-  -files /tmp/mapper.py,/tmp/reducer.py \
-  -mapper /tmp/mapper.py \
-  -reducer /tmp/reducer.py \
-  -input /ecommerce/raw/clickstream.csv \
-  -output /ecommerce/output/
-```
-
-### Inspect Output File
-```bash
-# Inspect output directly in HDFS
-docker exec -it namenode hdfs dfs -cat /ecommerce/output/part-00000 | head -n 30
-
-# Extract output file to local host
-docker exec -it namenode hdfs dfs -get /ecommerce/output/part-00000 ./part-00000
-docker cp namenode:part-00000 ./part-00000
-```
+### 4. Parity Verification (`parity_check.py`)
+- Verifies exact mathematical parity between the Hadoop Streaming MapReduce pipeline and independent `pandas` `groupby` aggregations on the same CSV (`python parity_check.py --csv <path>`).
 
 ---
 
 ## 📊 Step 5: Streamlit Interactive Dashboard
 
-The Streamlit dashboard (`app.py`) presents business insights using Plotly charts and fallback sample data for immediate standalone execution.
-
-### Key Features
-1. **KPI Scorecards**:
-   - Total Visitors / Events
-   - Conversion Rate: `(Purchases / Viewers) * 100`
-   - Cart Abandonment Rate: `((Add to Cart - Purchases) / Add to Cart) * 100`
-   - Peak Shopping Hour
-2. **Interactive Visualizations**:
-   - **Line Chart**: 24-Hour Traffic Pattern with peak window highlighting.
-   - **Funnel Chart**: User Conversion Journey (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`).
-   - **Horizontal Bar Chart**: Top 10 Most Viewed vs Top 10 Most Purchased Products.
-   - **Donut Chart**: Category-wise distribution.
+The Streamlit dashboard (`app.py`) consumes `analytics/insights.py` (reading `part-*` TSV outputs only) across 5 tabs (`Overview`, `Product Intelligence`, `Customers`, `Time & Location`, `Recommendations`), displaying `Live (cluster output)` / `Demo (fallback data)` badges, metric definitions, and a session-based Funnel chart.
 
 ### Run Dashboard Locally
 ```bash
-pip install streamlit plotly pandas
+pip install -r requirements.txt
 streamlit run app.py
 ```
 
@@ -308,88 +271,112 @@ Open **`http://localhost:5173`** in your browser.
 
 ## 📡 REST API Reference
 
-The Node.js Express server exposes clean, JSON endpoints that ingest Hadoop `part-*` outputs and live NameNode JMX metrics:
+All `/api/*` endpoints except `/api/health` and `/api/login` require a signed JWT (`Authorization: Bearer <token>`), protected with Helmet headers, restricted CORS, and login rate limiting:
 
-| Endpoint | Method | Description | Data Source |
-|---|---|---|---|
-| `/api` | `GET` | API status, version, and catalog of registered endpoints | Internal |
-| `/api/health` | `GET` | Service liveness, uptime, and health status | System |
-| `/api/summary` | `GET` | Executive KPIs (Total Events, Views, Carts, Purchases, Searches, Conversion Rate, Abandonment Rate) | Hadoop `part-00000` / Fallback |
-| `/api/categories` | `GET` | Performance matrix across the 5 categories (Electronics, Fashion, Home, Sports, Books) | Hadoop `part-00000` / Fallback |
-| `/api/products` | `GET` | 50-product catalog with views, carts, purchases, and friction flags. Supports `?category=`, `?minViews=`, `?viewPctl=`, `?convPctl=` | Hadoop `part-00000` / Fallback |
-| `/api/devices` | `GET` | Traffic and conversion breakdown across Mobile, Desktop, and Tablet | Hadoop `part-00000` / Fallback |
-| `/api/locations` | `GET` | Geographic performance across Pune, Mumbai, Delhi, Bangalore, and Hyderabad | Hadoop `part-00000` / Fallback |
-| `/api/hourly` | `GET` | 24-hour diurnal traffic curve with peak traffic hour identification | Hadoop `part-00000` / Fallback |
-| `/api/funnel` | `GET` | Conversion funnel stages (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`) with drop-off analytics | Hadoop `part-00000` / Fallback |
-| `/api/cluster` | `GET` | Real-time NameNode JMX probe (Active DataNodes, Capacity, Under-replicated blocks) with failover simulation | Hadoop JMX / Simulated |
-| `/api/login` | `POST` | JWT authentication using `DEMO_USER` / `DEMO_PASS` from `.env` (rate-limited) | Auth |
+| Endpoint | Method | Auth | Description | Data Source |
+|---|---|---|---|---|
+| `/api` | `GET` | JWT | API status, version, and catalog of registered endpoints | Internal |
+| `/api/health` | `GET` | Public | Service liveness, uptime, and health status | System |
+| `/api/login` | `POST` | Public | JWT authentication using `DEMO_USER` / `DEMO_PASS` from `.env` (rate-limited) | Auth |
+| `/api/summary` | `GET` | JWT | Session-based & event-level executive KPIs, bot exclusion count, peak hour | `part-*` / Demo |
+| `/api/categories` | `GET` | JWT | 5-category performance matrix (views, carts, purchases, conversion rates) | `part-00000` / Demo |
+| `/api/products` | `GET` | JWT | Catalog metrics with configurable Score, Pareto ABC, and median Quadrants | `part-00000` / Demo |
+| `/api/devices` | `GET` | JWT | Device traffic and conversion breakdown (`Mobile`, `Desktop`, `Tablet`) | `part-00000` / Demo |
+| `/api/locations` | `GET` | JWT | City performance across `Mumbai`, `Delhi`, `Bangalore`, `Hyderabad`, `Pune` | `part-00000` / Demo |
+| `/api/hourly` | `GET` | JWT | 24-hour bot-filtered diurnal traffic curve with peak hour | `part-*` / Demo |
+| `/api/funnel` | `GET` | JWT | Ordered session-based conversion funnel (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`) + event-level reference | `part-sessions` / Demo |
+| `/api/cluster` | `GET` | JWT | Live NameNode JMX probe (DataNodes, capacity, blocks) with simulated fallback | Hadoop JMX / Simulated |
+| `/api/metrics` | `GET` | JWT | Backward-compatible summary + hourly + top 8 products payload | `part-00000` / Demo |
+| `/api/insights` | `GET` | JWT | Complete Business Analyzer bundle (all 6 insight groups) | `part-*` / Demo |
+| `/api/insights/products` | `GET` | JWT | Revenue vs. unit rankings, Product Score (`?wRev=&wV2c=&wC2p=`), Quadrants, ABC, price bands | `part-*` / Demo |
+| `/api/insights/pairs` | `GET` | JWT | Frequently bought together pairs (`support`, `confidence`, `lift > 1`, `?minSupport=`) | `part-copurchase` / Demo |
+| `/api/insights/customers` | `GET` | JWT | RFM segments, session cart abandonment hot spots, device gap, session quality | `part-*` / Demo |
+| `/api/insights/time-location` | `GET` | JWT | IST peak hours per category/city, best category per city, 7-day SMA demand forecast | `part-00000` / Demo |
+| `/api/insights/quality` | `GET` | JWT | 2-sigma hourly traffic anomalies and excluded bot-session counts | `part-*` / Demo |
+| `/api/insights/recommendations` | `GET` | JWT | Ranked plain-English recommendations derived dynamically from computed metrics | `part-*` / Demo |
 
 ---
 
 ## 📐 Business Metric Definitions & Diagnostic Formulas
 
-### 1. Purchase Conversion Rate
-Measures the percentage of catalog product views that successfully conclude in a purchase:
-$$\text{Conversion Rate} = \left( \frac{\text{Purchases}}{\text{Views}} \right) \times 100\%$$
-
-### 2. Cart Abandonment Rate
-Measures the percentage of cart additions where the user dropped off before completing checkout:
-$$\text{Cart Abandonment Rate} = \left( \frac{\text{Cart Additions} - \text{Purchases}}{\text{Cart Additions}} \right) \times 100\%$$
-
-### 3. Product Friction Diagnostic Rule
-Identifies high-traffic products experiencing severe purchase drop-off (potential UX barriers, price sensitivity, or stock issues):
-$$\text{Friction Product} = \left( \text{Views} \ge P_{75}(\text{Views}) \right) \;\land\; \left( \text{Conversion Rate} \le P_{25}(\text{Conversion Rate}) \right) \;\land\; \left( \text{Views} \ge 50 \right)$$
-- $P_{75}(\text{Views})$: 75th percentile of views in the active filter scope.
-- $P_{25}(\text{Conversion Rate})$: 25th percentile of conversion rate in the active filter scope.
-- Configurable via API parameters `?minViews=`, `?viewPctl=`, and `?convPctl=`.
+1. **Session Conversion Rate (Primary):** $\left(\frac{\text{Purchasing Sessions}}{\text{Total Valid Human Sessions}}\right) \times 100\%$ (Event-level conversion $\frac{\text{Purchases}}{\text{Views}} \times 100\%$ is also tracked separately).
+2. **Session Cart Abandonment Rate:** $\left(\frac{\text{Carted Sessions Without Purchase}}{\text{Total Carted Sessions}}\right) \times 100\%$.
+3. **Product Score (0–100):** Weighted blend of min-max normalized revenue ($0.50$), view-to-cart rate ($0.25$), and cart-to-purchase rate ($0.25$); top 10 labeled `Highly saleable`.
+4. **Product Quadrants (Median Split):** Splits products at median views and median conversion into **Stars** (high/high), **Hidden gems** (low views / high conv), **Traffic traps** (high views / low conv), and **Dogs** (low/low).
+5. **Pareto / ABC:** Cumulative revenue ranking (`A` = first 80%, `B` = next 15%, `C` = final 5%).
+6. **Co-Purchase Lift:** $\text{Lift}(A,B) = \frac{P(A \cap B)}{P(A)\cdot P(B)}$ filtered for `lift > 1.0` and minimum support.
 
 ---
 
 ## 🛠 Complete Project File Structure
 ```
 Cloud_Computing_CP/
-├── clickstream.csv           # Generated raw dataset (100,000+ to 2,000,000 rows)
-├── generate_data.py          # Synthetic dataset generator script
-├── docker-compose.yml        # Multi-node Hadoop 3.x cluster compose definition
-├── mapper.py                 # Hadoop Streaming Mapper script (event-level metrics)
-├── reducer.py                # Hadoop Streaming Combiner & Reducer (int counts & float revenue)
+├── generate_data.py          # Reproducible 7-day clickstream generator (--rows, --seed)
+├── clickstream_manifest.json # Dataset metadata (rows, sha256, seed, date_range)
+├── mapper.py                 # Hadoop Streaming Mapper (event-level metrics + counters)
+├── reducer.py                # Hadoop Streaming Combiner & Reducer (int & float)
 ├── session_mapper.py         # Session Job A Mapper (keys by session_id)
-├── session_reducer.py        # Session Job A Reducer (session metrics + bot detection)
+├── session_reducer.py        # Session Job A Reducer (session summary + bot detection)
 ├── session_agg_mapper.py     # Session Job B Mapper (SESSION_FUNNEL, BOT_FILTER, RFM)
 ├── session_agg_reducer.py    # Session Job B Reducer (sums metrics, max USER_LAST_DAY)
 ├── copurchase_mapper.py      # Co-purchase Mapper (PAIR product pairs)
 ├── parity_check.py           # MapReduce vs. pandas groupby exact parity verifier
-├── archive/                  # Legacy unused scaffolds (src/, config/, database/, scripts/)
-├── app.py                    # Streamlit + Plotly interactive dashboard (port 8501)
-├── requirements.txt          # Python dependencies
-├── EVIDENCE.md               # Complete verification log & oral defense cheatsheet
-├── README.md                 # Master project documentation
-└── clickstream-ui/           # Modern Enterprise React Analytics Application
-    ├── package.json          # React 19, Vite, Express, Three.js, Recharts
-    ├── vite.config.js        # Vite config with /api proxy to port 4000
+├── benchmark.ps1             # 3-run scalability benchmark (100K / 1M / 2M)
+├── benchmark_results.csv     # Benchmark timings (UTF-8 without BOM, LF)
+├── docker-compose.yml        # 5-container Hadoop 3.2.1 HDFS + YARN topology
+├── docker/hadoop-python/     # Custom Dockerfiles adding Python 3 to NameNode/NodeManager
+├── analytics/
+│   └── insights.py           # Phase 5 Python Business Analyzer (reads TSV outputs only)
+├── app.py                    # Streamlit + Plotly dashboard (5 Analyzer tabs, port 8501)
+├── tests/                    # Active pytest suite (generator, MapReduce/parity, insights)
+├── pytest.ini                # Scopes pytest to tests/ (excludes archive/)
+├── archive/                  # Archived legacy/unused code (src/, config/, database/, scripts/)
+├── EVIDENCE.md               # Single-source-of-truth verification log
+├── README.md                 # Project runbook, API reference & viva cheat sheet
+└── clickstream-ui/           # React 19 + Vite + Express 5 + Three.js + Recharts
     ├── server/
-    │   └── server.js         # Express 5 REST API & single-port SPA static server
+    │   ├── server.js         # JWT-protected Express API & single-port SPA server
+    │   └── insights.js       # JS Business Analyzer matching analytics/insights.py
     └── src/
-        ├── App.jsx           # Main application layout & accessible tab navigation
-        ├── App.css           # Design tokens, glassmorphism, isometric CSS & 3D styling
-        ├── components/
-        │   ├── TiltCard.jsx          # High-performance zero-state RAF 3D parallax card
-        │   ├── IsometricFunnel.jsx   # Pure-CSS layered isometric funnel visualization
-        │   ├── IsometricCluster.jsx  # Pure-CSS layered isometric cluster health stack
-        │   ├── ClusterScene3D.jsx    # Interactive WebGL 3D cluster spatial model
-        │   ├── HeroScene3D.jsx       # 3D funnel particle mesh for landing page
-        │   ├── MetricCard.jsx        # KPI metric display with tooltips & deltas
-        │   ├── SourceBadge.jsx       # Live vs Demo/Simulated data indicator badge
-        │   ├── LoadingSkeleton.jsx   # Skeleton placeholder loader
-        │   └── ErrorState.jsx        # Graceful error & retry boundary
         ├── pages/
-        │   ├── Home.jsx              # Landing & overview page
-        │   └── tabs/
-        │       ├── OverviewTab.jsx   # Executive KPIs & Diurnal Traffic
-        │       ├── CategoriesTab.jsx # 5-Category performance & drop-off matrix
-        │       ├── ProductsTab.jsx   # Catalog matrix & dynamic friction diagnostics
-        │       ├── BehaviorTab.jsx   # Device, geographic, & stage conversion funnel
-        │       └── ClusterTab.jsx    # 3D spatial mesh, architecture map & failover demo
-        └── services/
-            └── api.js                # REST API client with fallback tolerance
+        │   ├── Login.jsx     # Env-authenticated login form (no prefilled secrets)
+        │   ├── Home.jsx      # 3D Hero + WAI-ARIA tabs
+        │   └── tabs/         # Overview, ProductIntelligence, Customers, TimeLocation, Recommendations, Categories, Behavior, Cluster
+        └── components/       # TiltCard, IsometricFunnel, IsometricCluster, ClusterScene3D, HeroScene3D, SourceBadge
 ```
+
+---
+
+## 🎓 One-Page Viva Cheat Sheet
+
+### 1. Pipeline Diagram
+```text
+[generate_data.py] --(2M rows, 164.89 MB, seed=42)--> [HDFS: 11 x 16MB blocks, repl=2 on datanode1 & datanode2]
+        |
+        +--> [YARN Job 1: mapper.py -> combiner reducer.py -> reducer.py] --------> part-00000 (1,025 keys)
+        +--> [YARN Job 2A: session_mapper/reducer (by session_id)] --+--> [Job 2B] -> part-sessions (funnel, bots, RFM)
+                                                                      +--> [Job 3]  -> part-copurchase (PAIR lift)
+        |
+        v
+[analytics/insights.py & clickstream-ui/server/insights.js (reads TSVs only)]
+        |
+        +--> [Streamlit (port 8501)] & [Express JWT API + React 19 UI (port 4000)]
+```
+
+### 2. Why Session-Based Metrics (vs. Event-Level)
+- Event-level metrics count clicks (`PURCHASE / VIEW`), which is skewed if one user views a product 5 times or a bot scrapes 40 pages.
+- **Session-based metrics** group every click by `session_id`, filter out bot sessions (`8,436` excluded), and measure real shopper journeys: **Conversion = purchasing sessions / valid sessions (`28.95%`)** and **Abandonment = carted sessions without purchase / carted sessions (`52.75%`)**.
+
+### 3. Metric & Analyzer Insight Cheat Sheet
+- **Product Score (0–100):** Weighted composite of normalized revenue (`0.50`), view→cart (`0.25`), cart→buy (`0.25`); top 10 tagged `Highly saleable`.
+- **Quadrants (Median Split):** **Stars** (high views, high conv → keep stocked), **Hidden gems** (low views, high conv → promote visibility), **Traffic traps** (high views, low conv → fix price/listing), **Dogs** (low/low).
+- **Pareto / ABC:** Class `A` = top products up to 80% revenue (`18` products = `81.4%`); `B` = next 15%; `C` = final 5%.
+- **Co-Purchase Support / Confidence / Lift:** `Support` = joint basket %; `Confidence` = $P(B|A)$; `Lift > 1` means items co-occur more often than chance.
+- **RFM Segments:** Groups buyers by Recency, Frequency (orders), and Monetary spend (`Champions`, `Loyal`, `At-risk`, `One-time buyers`).
+- **Device Gap & Session Quality:** Compares traffic share vs. order share (`Mobile` ~60% traffic vs `Desktop` higher conversion) and buyer vs. non-buyer session depth (`603s / 8.54 events` vs `371.4s / 5.64 events`).
+- **7-Day SMA Forecast & 2σ Risk:** Predicts next-day units for top 5 products via 7-day average (limitation: assumes stationary demand, ignores promos/seasonality) and flags hourly spikes/drops beyond `μ ± 2σ`.
+
+### 4. Known Limitations
+1. **Distributed storage, single-node compute:** `2` HDFS DataNodes (`datanode1`, `datanode2`) replicate blocks, but only `1` YARN NodeManager runs on the same Docker host.
+2. **Single NameNode (SPOF):** No Standby NameNode / HA quorum.
+3. **Batch & synthetic:** Uses generated 7-day data and batch Hadoop Streaming rather than live streaming ingestion.

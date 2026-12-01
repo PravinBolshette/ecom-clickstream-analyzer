@@ -185,3 +185,13 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
   - `Streamlit AppTest`: `tabs=5 metrics=6 dataframes=10` (`Valid Human Sessions=268,132`, `Session Conversion Rate=28.95%`, `Session Cart Abandonment=52.75%`, `Bot Sessions Excluded=8,436`).
   - Live server probe (`streamlit run app.py --server.port 8501 --server.headless true`): `STREAMLIT_HTTP=200 len=5381`.
 - **Status:** **PASS**
+
+---
+
+## 📚 Phase 7: Final Documentation & Verification Run
+- Updated `README.md` with updated file structure (including `analytics/insights.py`, `insights.js`, new Analyzer tabs, `archive/`), updated REST API reference table (including `/api/metrics` and `/api/insights/*`), updated metric definitions, and a One-Page Viva Cheat Sheet.
+- Final clean checks run post-Phase 7: `pytest`, `npm --prefix clickstream-ui run lint`, `npm --prefix clickstream-ui run build`.
+- `python -B -m pytest -q -p no:cacheprovider`: `33 passed in 6.50s`
+- `npm --prefix clickstream-ui run lint`: `Found 0 warnings and 0 errors.` (`32` files)
+- `npm --prefix clickstream-ui run build`: `✓ built in 608ms`
+- **Status:** **PASS**

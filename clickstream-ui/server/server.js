@@ -168,18 +168,6 @@ function generateDemoProducts() {
 
 const DEMO_PRODUCTS = generateDemoProducts();
 
-// ── UTILITY: STATISTICAL PERCENTILE CALCULATION ───────────────────────────────
-function percentile(arr, p) {
-  if (!arr || arr.length === 0) return 0;
-  const sorted = [...arr].sort((a, b) => a - b);
-  const index = (p / 100) * (sorted.length - 1);
-  const lower = Math.floor(index);
-  const upper = Math.ceil(index);
-  const weight = index - lower;
-  if (lower === upper) return sorted[lower];
-  return sorted[lower] * (1 - weight) + sorted[upper] * weight;
-}
-
 // ── RESOLVE HADOOP DATA DIRECTORY AND FILES ──────────────────────────────────
 function resolveDataFiles() {
   const candidates = [];
