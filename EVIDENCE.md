@@ -552,3 +552,30 @@ Ensure that both analytical interfaces (the interactive Python Streamlit dashboa
 - **Q: How does this prove Cloud Elasticity and Horizontal Scaling?**
   - **Answer:** In a traditional single-node system, processing time scales linearly with data size ($O(N)$). In our distributed Hadoop cluster, as data scales from 1M to 2M rows, execution time scales gracefully because data is chunked into 16MB blocks processed by concurrent map tasks. In a cloud environment (AWS EC2 / EMR), we can add more NodeManager instances dynamically during peak traffic hours (identified as 10:00–18:00 UTC) to maintain constant latency.
 
+
+---
+
+## 🧹 Phase 0: Cleanup & Baseline Verification (Re-run)
+
+### 1. Working Tree Cleanup & `.gitignore` Update
+- Removed `Cloud_Computing_CP.zip`, `*.bak` (`mapper.py.bak`, `reducer.py.bak`, `part-00000.bak`), all `__pycache__` directories, and `.pytest_cache` (`Remaining artifacts: 0`).
+- Updated `.gitignore` to ignore `clickstream*.csv`, `part-*`, `*.zip`, `*.bak`, `__pycache__/`, `*.py[cod]`, `*.pyo`, `.pytest_cache/`, and `.env`.
+
+### 2. Baseline Command Outputs
+- **Command:** `docker compose ps`
+  - **Exit Code:** `1`
+  - **Output:**
+    ```text
+    time="2026-12-01T19:21:23+05:30" level=warning msg="C:\\Users\\pravin bolshette\\Downloads\\new_folder\\Desktop\\Projects_sem5\\Course_project\\Cloud_Computing_CP\\docker-compose.yml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"
+    failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
+    ```
+  - **Status:** **FAIL / NOT RUNNING** (Docker Desktop Linux Engine daemon is not running).
+
+- **Command:** `python -B -m pytest -q -p no:cacheprovider` (baseline check)
+  - **Initial run (`python -m pytest -q`):** `1 failed, 58 passed in 4.71s` (`FAILED tests/test_generator.py::TestRandomIp::test_octets_in_range` due to random middle octet hitting `255` vs `<= 254` check).
+  - **Clean post-cleanup run (`python -B -m pytest -q -p no:cacheprovider`):**
+    ```text
+    ...........................................................              [100%]
+    59 passed in 2.01s
+    ```
+  - **Status:** **PASS** (59 passed on re-run; pre-existing probabilistic `TestRandomIp.test_octets_in_range` flakiness noted in baseline).

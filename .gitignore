@@ -2,13 +2,16 @@
 .env
 
 # Generated data files (large CSVs — regenerate with generate_data.py)
-clickstream.csv
+clickstream*.csv
 data/raw/clickstream_logs.csv
 data/output/
 data/processed/
 
 # MapReduce output
-part-00000
+part-*
+
+# Archives
+*.zip
 
 # Python cache
 __pycache__/
