@@ -579,3 +579,14 @@ Ensure that both analytical interfaces (the interactive Python Streamlit dashboa
     59 passed in 2.01s
     ```
   - **Status:** **PASS** (59 passed on re-run; pre-existing probabilistic `TestRandomIp.test_octets_in_range` flakiness noted in baseline).
+
+- **Post-Docker-Start Re-check (`docker compose ps`):**
+  ```text
+  NAME              IMAGE                                                    COMMAND                  SERVICE           CREATED       STATUS                        PORTS
+  datanode1         bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8          "/entrypoint.sh /run…"   datanode1         8 weeks ago   Up About a minute (healthy)   9864/tcp
+  datanode2         bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8          "/entrypoint.sh /run…"   datanode2         8 weeks ago   Up About a minute (healthy)   9864/tcp
+  namenode          cloud_computing_cp-namenode                              "/entrypoint.sh /run…"   namenode          8 weeks ago   Up About a minute (healthy)   0.0.0.0:9000->9000/tcp, 0.0.0.0:9870->9870/tcp
+  nodemanager       cloud_computing_cp-nodemanager                           "/entrypoint.sh /run…"   nodemanager       8 weeks ago   Up About a minute (healthy)   8042/tcp
+  resourcemanager   bde2020/hadoop-resourcemanager:2.0.0-hadoop3.2.1-java8   "/entrypoint.sh /run…"   resourcemanager   8 weeks ago   Up About a minute (healthy)   0.0.0.0:8088->8088/tcp
+  ```
+  - **Status:** **PASS** (All 5 Hadoop/YARN containers Up and healthy).
