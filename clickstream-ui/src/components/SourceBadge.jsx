@@ -1,19 +1,19 @@
 import React from 'react';
 
 /**
- * Renders an explicit, high-contrast badge indicating whether data is from
- * real Hadoop MapReduce processing, deterministic fallback demo data, or simulated cluster.
+ * Renders a clear badge indicating whether metrics come from live Hadoop
+ * cluster outputs ("Live") or deterministic fallback data ("Demo").
  */
-export default function SourceBadge({ source = 'hadoop', status = null }) {
+export default function SourceBadge({ source = 'live', status = null }) {
   if (status === 'SIMULATED' || source === 'simulated') {
     return (
       <span
         className="source-badge badge-simulated"
         title="Simulated cluster telemetry fallback: live NameNode RPC not reachable."
-        aria-label="Cluster Status: Simulated"
+        aria-label="Cluster Status: Demo (Simulated)"
       >
         <span className="badge-dot dot-amber" aria-hidden="true" />
-        SIMULATED
+        Demo (Simulated)
       </span>
     );
   }
@@ -22,11 +22,11 @@ export default function SourceBadge({ source = 'hadoop', status = null }) {
     return (
       <span
         className="source-badge badge-demo"
-        title="Deterministic demo data: awaiting MapReduce multi-dimension keys from Hadoop."
-        aria-label="Data Source: Demo Data"
+        title="Fallback demo data: Hadoop MapReduce part-* output not found."
+        aria-label="Data Source: Demo"
       >
         <span className="badge-dot dot-orange" aria-hidden="true" />
-        DEMO DATA
+        Demo
       </span>
     );
   }
@@ -34,11 +34,11 @@ export default function SourceBadge({ source = 'hadoop', status = null }) {
   return (
     <span
       className="source-badge badge-hadoop"
-      title="Live telemetry processed via Hadoop Streaming MapReduce in part-00000."
-      aria-label="Data Source: Hadoop Telemetry"
+      title="Live cluster output parsed from Hadoop Streaming MapReduce TSV files."
+      aria-label="Data Source: Live"
     >
       <span className="badge-dot dot-green" aria-hidden="true" />
-      HADOOP REAL
+      Live
     </span>
   );
 }

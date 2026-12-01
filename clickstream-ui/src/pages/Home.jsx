@@ -2,17 +2,22 @@ import React, { useEffect, useState, useRef } from 'react';
 import { NavLink, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import Hero from '../components/Hero.jsx';
 import OverviewTab from './tabs/OverviewTab.jsx';
+import ProductIntelligenceTab from './tabs/ProductIntelligenceTab.jsx';
+import CustomersTab from './tabs/CustomersTab.jsx';
+import TimeLocationTab from './tabs/TimeLocationTab.jsx';
+import RecommendationsTab from './tabs/RecommendationsTab.jsx';
 import CategoriesTab from './tabs/CategoriesTab.jsx';
-import ProductsTab from './tabs/ProductsTab.jsx';
 import BehaviorTab from './tabs/BehaviorTab.jsx';
 import ClusterTab from './tabs/ClusterTab.jsx';
 import { fetchSummary } from '../services/api.js';
 
 const TABS = [
   { id: 'tab-link-overview', path: '/home/overview', label: 'Overview', ariaControls: 'tab-overview' },
+  { id: 'tab-link-pi', path: '/home/product-intelligence', label: 'Product Intelligence', ariaControls: 'tab-product-intelligence' },
+  { id: 'tab-link-customers', path: '/home/customers', label: 'Customers', ariaControls: 'tab-customers' },
+  { id: 'tab-link-timeloc', path: '/home/time-location', label: 'Time & Location', ariaControls: 'tab-time-location' },
+  { id: 'tab-link-recs', path: '/home/recommendations', label: 'Recommendations', ariaControls: 'tab-recommendations' },
   { id: 'tab-link-categories', path: '/home/categories', label: 'Categories', ariaControls: 'tab-categories' },
-  { id: 'tab-link-products', path: '/home/products', label: 'Products & Friction', ariaControls: 'tab-products' },
-  { id: 'tab-link-behavior', path: '/home/behavior', label: 'Behavior', ariaControls: 'tab-behavior' },
   { id: 'tab-link-cluster', path: '/home/cluster', label: 'Cluster', ariaControls: 'tab-cluster' }
 ];
 
@@ -23,7 +28,7 @@ export default function Home() {
   const location = useLocation();
   const navTabsRef = useRef(null);
 
-  const username = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clickstream_user')) || 'admin';
+  const username = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clickstream_user')) || 'analyst';
 
   useEffect(() => {
     fetchSummary()
@@ -37,16 +42,13 @@ export default function Home() {
     navigate('/login', { replace: true });
   };
 
-  // Keyboard navigation for WAI-ARIA tablist
   const handleKeyDown = (e, index) => {
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      const nextIdx = (index + 1) % TABS.length;
-      navigate(TABS[nextIdx].path);
+      navigate(TABS[(index + 1) % TABS.length].path);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      const prevIdx = (index - 1 + TABS.length) % TABS.length;
-      navigate(TABS[prevIdx].path);
+      navigate(TABS[(index - 1 + TABS.length) % TABS.length].path);
     } else if (e.key === 'Home') {
       e.preventDefault();
       navigate(TABS[0].path);
@@ -58,14 +60,12 @@ export default function Home() {
 
   return (
     <div className="home-container">
-      {/* Top Header */}
       <header className="home-header">
         <div className="home-header-left">
           <span className="logo">Clickstream</span>
           <span className="header-badge">Hadoop MapReduce</span>
         </div>
 
-        {/* Mobile Hamburger Toggle */}
         <button
           type="button"
           className="mobile-menu-btn"
@@ -79,7 +79,6 @@ export default function Home() {
         </button>
 
         <div className={`home-header-right ${mobileMenuOpen ? 'mobile-open' : ''}`}>
-          {/* Accessible Tab Navigation */}
           <nav
             ref={navTabsRef}
             className="home-nav-tabs"
@@ -123,31 +122,31 @@ export default function Home() {
         </div>
       </header>
 
-      {/* 3D Funnel Flow Hero Section */}
       <Hero
-        views={summary?.views || 802574}
-        carts={summary?.cartAdds || 360035}
-        purchases={summary?.purchases || 138275}
-        conversion={summary?.conversionRate || 17.23}
-        abandonment={summary?.cartAbandonmentRate || 61.59}
-        peakHour={summary?.peakHour || 10}
+        views={summary?.views || 0}
+        carts={summary?.cartAdds || 0}
+        purchases={summary?.purchases || 0}
+        conversion={summary?.conversionRate || 0}
+        abandonment={summary?.cartAbandonmentRate || 0}
+        peakHour={summary?.peakHour ?? 15}
       />
 
-      {/* Routed Tab Area */}
       <main className="home-main tab-view-area">
         <Routes>
           <Route index element={<Navigate to="overview" replace />} />
           <Route path="overview" element={<OverviewTab />} />
+          <Route path="product-intelligence" element={<ProductIntelligenceTab />} />
+          <Route path="customers" element={<CustomersTab />} />
+          <Route path="time-location" element={<TimeLocationTab />} />
+          <Route path="recommendations" element={<RecommendationsTab />} />
           <Route path="categories" element={<CategoriesTab />} />
-          <Route path="products" element={<ProductsTab />} />
           <Route path="behavior" element={<BehaviorTab />} />
+          <Route path="products" element={<Navigate to="../product-intelligence" replace />} />
           <Route path="cluster" element={<ClusterTab />} />
 
-          {/* Backward compatibility routes */}
           <Route path="funnel" element={<Navigate to="overview" replace />} />
           <Route path="traffic" element={<Navigate to="overview" replace />} />
           <Route path="how-it-works" element={<Navigate to="cluster" replace />} />
-
           <Route path="*" element={<Navigate to="overview" replace />} />
         </Routes>
       </main>

@@ -4,276 +4,202 @@ import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
 
-# ── Page Configuration ──────────────────────────────────────────────────────
+from analytics.insights import build_all_insights
+
 st.set_page_config(
-    page_title="E-Commerce Clickstream Big Data Analytics",
+    page_title="E-Commerce Clickstream Analyzer",
     page_icon="🛒",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Custom CSS for Premium Visual Styling
 st.markdown(
     """
     <style>
-    .main {
-        background-color: #0e1117;
-    }
     .stMetric {
         background: linear-gradient(135deg, #1e2640 0%, #0f172a 100%);
         border: 1px solid #334155;
         border-radius: 12px;
-        padding: 16px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        padding: 14px;
     }
-    .stMetric label {
-        color: #94a3b8 !important;
-        font-weight: 600 !important;
+    .source-pill-live {
+        display:inline-block; padding:3px 10px; border-radius:999px;
+        background:#064e3b; color:#34d399; font-size:12px; font-weight:700;
     }
-    .stMetric .numeric-value {
-        color: #38bdf8 !important;
-    }
-    .css-1544g2n {
-        padding: 2rem 1rem;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
+    .source-pill-demo {
+        display:inline-block; padding:3px 10px; border-radius:999px;
+        background:#78350f; color:#fbbf24; font-size:12px; font-weight:700;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# ── Sample Fallback Mock Data ────────────────────────────────────────────────
-def get_fallback_data():
-    funnel = {
-        "SEARCH": 35000,
-        "VIEW": 40000,
-        "ADD_TO_CART": 18000,
-        "PURCHASE": 7000,
-    }
-    
-    hourly = {
-        f"{h:02d}": int(3500 + 1500 * (1 if 14 <= h <= 21 else 0.4) + (h * 45 % 700))
-        for h in range(24)
-    }
-    
-    # Generate product views & purchases for P1001 - P1050
-    prod_views = {f"P{i}": 500 + (i * 37) % 1200 for i in range(1001, 1051)}
-    prod_purchases = {f"P{i}": 50 + (i * 13) % 250 for i in range(1001, 1051)}
-    
-    categories = {
-        "Electronics": 32000,
-        "Fashion": 28000,
-        "Home": 18000,
-        "Sports": 12000,
-        "Books": 10000,
-    }
-    
-    return funnel, hourly, prod_views, prod_purchases, categories
+
+def badge_html(source):
+    if source == "live":
+        return '<span class="source-pill-live">● Live (cluster output)</span>'
+    return '<span class="source-pill-demo">● Demo (fallback data)</span>'
 
 
-# ── Data Loading & Parsing Function ─────────────────────────────────────────
-@st.cache_data(ttl=10)
-def load_data(file_path="part-00000"):
-    if not os.path.exists(file_path):
-        # Try checking common alternative paths
-        alt_paths = ["data/output/part-00000", "output.txt", "../output/part-00000"]
-        for path in alt_paths:
-            if os.path.exists(path):
-                file_path = path
-                break
-
-    if not os.path.exists(file_path):
-        st.sidebar.warning("⚠️ Hadoop output file not found. Displaying fallback mock data.")
-        return get_fallback_data()
-
-    funnel = {"SEARCH": 0, "VIEW": 0, "ADD_TO_CART": 0, "PURCHASE": 0}
-    hourly = {f"{h:02d}": 0 for h in range(24)}
-    prod_views = {}
-    prod_purchases = {}
-    categories = {"Electronics": 25000, "Fashion": 20000, "Home": 15000, "Sports": 10000, "Books": 8000}
-
-    try:
-        with open(file_path, "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.strip().split("\t")
-                if len(parts) == 3:
-                    metric, key, count_str = parts
-                    val = int(count_str)
-                    if metric == "FUNNEL" and key in funnel:
-                        funnel[key] = val
-                    elif metric == "HOURLY":
-                        hourly[key] = val
-                    elif metric == "PROD_VIEW":
-                        prod_views[key] = val
-                    elif metric == "PROD_PURCHASE":
-                        prod_purchases[key] = val
-    except Exception as e:
-        st.sidebar.error(f"Error parsing Hadoop output: {e}. Using fallback data.")
-        return get_fallback_data()
-
-    if sum(funnel.values()) == 0:
-        return get_fallback_data()
-
-    return funnel, hourly, prod_views, prod_purchases, categories
+def card_header(title, source):
+    col_a, col_b = st.columns([4, 1])
+    with col_a:
+        st.subheader(title)
+    with col_b:
+        st.markdown(badge_html(source), unsafe_allow_html=True)
 
 
-# ── Main Dashboard Application ───────────────────────────────────────────────
-def main():
-    st.title("🛒 E-Commerce Clickstream Big Data Analytics Dashboard")
-    st.markdown("Real-time distributed insights powered by **Apache Hadoop MapReduce** & **Streamlit**.")
-    st.markdown("---")
-
-    # Sidebar Options
-    st.sidebar.header("⚙️ Data Source Config")
-    output_path = st.sidebar.text_input("Hadoop Output File Path", value="part-00000")
-    if st.sidebar.button("🔄 Refresh Data"):
-        st.cache_data.clear()
-
-    # Load Data
-    funnel, hourly, prod_views, prod_purchases, categories = load_data(output_path)
-
-    # ── KPI Scorecards (Top Row) ─────────────────────────────────────────────
-    total_events = sum(funnel.values())
-    viewers = funnel.get("VIEW", 1) or 1
-    add_to_cart = funnel.get("ADD_TO_CART", 0)
-    purchases = funnel.get("PURCHASE", 0)
-
-    conversion_rate = (purchases / viewers) * 100 if viewers > 0 else 0.0
-    cart_abandonment_rate = (
-        ((add_to_cart - purchases) / add_to_cart) * 100 if add_to_cart > 0 else 0.0
+@st.cache_data(ttl=15)
+def load_insights(data_dir=".", w_rev=0.50, w_v2c=0.25, w_c2p=0.25, min_support=0.00005):
+    return build_all_insights(
+        data_dir=data_dir,
+        score_weights={"revenue": w_rev, "view_to_cart": w_v2c, "cart_to_purchase": w_c2p},
+        min_support=min_support,
     )
 
-    peak_hour = max(hourly, key=hourly.get) if hourly else "14"
-    peak_count = hourly.get(peak_hour, 0)
 
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("📊 Total Events / Visitors", f"{total_events:,}")
-    col2.metric("🎯 Conversion Rate", f"{conversion_rate:.2f}%", help="(Purchases / Viewers) * 100")
-    col3.metric("🛒 Cart Abandonment Rate", f"{cart_abandonment_rate:.2f}%", help="((Add to Cart - Purchases) / Add to Cart) * 100")
-    col4.metric("🔥 Peak Shopping Hour", f"{peak_hour}:00 ({peak_count:,} events)")
+def main():
+    st.title("🛒 E-Commerce Clickstream Big Data Analyzer")
+    st.sidebar.header("⚙️ Analyzer Controls")
+    data_dir = st.sidebar.text_input("MapReduce Output Directory", value=".")
+    w_rev = st.sidebar.slider("Score Weight: Revenue", 0.1, 0.8, 0.50, 0.05)
+    w_v2c = st.sidebar.slider("Score Weight: View → Cart", 0.05, 0.6, 0.25, 0.05)
+    w_c2p = st.sidebar.slider("Score Weight: Cart → Purchase", 0.05, 0.6, 0.25, 0.05)
+    min_sup = st.sidebar.number_input("Min Support (Pairs)", min_value=0.00001, max_value=0.05, value=0.00005, step=0.00001, format="%.5f")
 
-    st.markdown("<br>", unsafe_allow_html=True)
+    if st.sidebar.button("🔄 Refresh Outputs"):
+        st.cache_data.clear()
 
-    # ── Interactive Charts ───────────────────────────────────────────────────
-    row1_col1, row1_col2 = st.columns(2)
+    data = load_insights(data_dir, w_rev, w_v2c, w_c2p, min_sup)
+    src = data["source"]
+    st.markdown(f"Data Source: {badge_html(src)} · Files: `{', '.join(data['files_loaded']) or 'fallback'}`", unsafe_allow_html=True)
 
-    # Chart 1: 24-Hour Traffic Pattern (Line Chart)
-    with row1_col1:
-        st.subheader("📈 24-Hour Traffic Pattern")
-        df_hourly = pd.DataFrame(
-            list(hourly.items()), columns=["Hour", "Events"]
-        ).sort_values("Hour")
-        
-        fig_line = px.line(
-            df_hourly,
-            x="Hour",
-            y="Events",
-            markers=True,
-            title="Traffic Volume across 24 Hours (Peak Shopping Window Highlighted)",
-            labels={"Hour": "Hour of Day (00 - 23)", "Events": "Event Count"},
-            color_discrete_sequence=["#38bdf8"],
-        )
-        fig_line.update_traces(line=dict(width=3), marker=dict(size=8))
-        fig_line.update_layout(
-            template="plotly_dark",
-            margin=dict(l=20, r=20, t=40, b=20),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-        )
-        # Highlight peak window (e.g. 14:00 - 21:00)
-        fig_line.add_vrect(
-            x0="14", x1="21",
-            fillcolor="#38bdf8", opacity=0.15,
-            line_width=0,
-            annotation_text="Peak Shopping Window",
-            annotation_position="top left"
-        )
-        st.plotly_chart(fig_line, use_container_width=True)
+    sess = data["funnel_comparison"]["session_level"]
+    ev = data["funnel_comparison"]["event_level"]
+    qual = data["quality_risk"]
+    pi = data["product_intelligence"]
+    cust = data["customer_behavior"]
+    tl = data["time_location"]
+    recs = data["recommendations"]
 
-    # Chart 2: User Journey Funnel
-    with row1_col2:
-        st.subheader("🔻 User Conversion Funnel")
-        funnel_stages = ["SEARCH", "VIEW", "ADD_TO_CART", "PURCHASE"]
-        funnel_values = [funnel.get(stage, 0) for stage in funnel_stages]
-        
-        fig_funnel = go.Figure(
-            go.Funnel(
-                y=funnel_stages,
-                x=funnel_values,
-                textinfo="value+percent initial",
-                marker=dict(color=["#6366f1", "#0284c7", "#f59e0b", "#10b981"]),
-            )
-        )
-        fig_funnel.update_layout(
-            template="plotly_dark",
-            title="E-Commerce User Conversion Pipeline",
-            margin=dict(l=20, r=20, t=40, b=20),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-        )
+    tab_ov, tab_pi, tab_cust, tab_tl, tab_rec = st.tabs([
+        "Overview",
+        "Product Intelligence",
+        "Customers",
+        "Time & Location",
+        "Recommendations",
+    ])
+
+    with tab_ov:
+        card_header("Executive Session KPIs", src)
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("Valid Human Sessions", f"{sess['total_sessions']:,}")
+            st.caption("Metric definition: Non-bot sessions from Job 2A/2B.")
+        with c2:
+            st.metric("Session Conversion Rate", f"{sess['conversion_rate']:.2f}%")
+            st.caption("Metric definition: Purchasing sessions / total valid sessions.")
+        with c3:
+            st.metric("Session Cart Abandonment", f"{sess['cart_abandonment_rate']:.2f}%")
+            st.caption("Metric definition: Carted sessions without purchase / carted sessions.")
+        with c4:
+            st.metric("Bot Sessions Excluded", f"{qual['bot_sessions_excluded']:,}")
+            st.caption("Metric definition: Sessions with ≥20 events and >12 events/min.")
+
+        card_header("Session-Based Conversion Funnel (Ordered Stages)", src)
+        st.caption("Metric definition: Unique valid sessions reaching SEARCH → VIEW → ADD_TO_CART → PURCHASE.")
+        stages = ["SEARCH", "VIEW", "ADD_TO_CART", "PURCHASE"]
+        vals = [sess[s] for s in stages]
+        fig_funnel = go.Figure(go.Funnel(y=stages, x=vals, textinfo="value+percent initial"))
+        fig_funnel.update_layout(template="plotly_dark", margin=dict(l=20, r=20, t=20, b=20))
         st.plotly_chart(fig_funnel, use_container_width=True)
-
-    row2_col1, row2_col2 = st.columns(2)
-
-    # Chart 3: Top 10 Most Viewed vs Top 10 Most Purchased Products
-    with row2_col1:
-        st.subheader("🏆 Product Metrics: Views vs Purchases")
-        top_metric = st.radio("Select View:", ["Top 10 Most Viewed", "Top 10 Most Purchased"], horizontal=True)
-        
-        if top_metric == "Top 10 Most Viewed":
-            df_prod = pd.DataFrame(list(prod_views.items()), columns=["Product", "Views"]).sort_values("Views", ascending=False).head(10)
-            fig_bar = px.bar(
-                df_prod,
-                x="Views",
-                y="Product",
-                orientation="h",
-                color="Views",
-                color_continuous_scale="Viridis",
-                title="Top 10 Most Viewed Products",
-            )
-        else:
-            df_prod = pd.DataFrame(list(prod_purchases.items()), columns=["Product", "Purchases"]).sort_values("Purchases", ascending=False).head(10)
-            fig_bar = px.bar(
-                df_prod,
-                x="Purchases",
-                y="Product",
-                orientation="h",
-                color="Purchases",
-                color_continuous_scale="Plasma",
-                title="Top 10 Most Purchased Products",
-            )
-            
-        fig_bar.update_layout(
-            template="plotly_dark",
-            yaxis=dict(autorange="reversed"),
-            margin=dict(l=20, r=20, t=40, b=20),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
+        st.info(
+            f"**Event-level counts (for reference):** SEARCH `{ev['SEARCH']:,}` → VIEW `{ev['VIEW']:,}` → "
+            f"ADD_TO_CART `{ev['ADD_TO_CART']:,}` → PURCHASE `{ev['PURCHASE']:,}`"
         )
-        st.plotly_chart(fig_bar, use_container_width=True)
 
-    # Chart 4: Category-wise Distribution
-    with row2_col2:
-        st.subheader("📦 Category Distribution")
-        df_cat = pd.DataFrame(list(categories.items()), columns=["Category", "Share"])
-        fig_pie = px.pie(
-            df_cat,
-            names="Category",
-            values="Share",
-            hole=0.45,
-            color_discrete_sequence=px.colors.qualitative.Pastel,
-            title="Event Share by Product Category",
+    with tab_pi:
+        card_header("Product Intelligence, Quadrants, Pareto ABC & Price Bands", src)
+        st.caption("Metric definition: Median split Quadrants (Stars, Hidden gems, Traffic traps, Dogs) & 0–100 weighted Score.")
+        df_p = pd.DataFrame(pi["products"])
+        fig_q = px.scatter(
+            df_p,
+            x="views",
+            y="conversion_rate",
+            size="revenue",
+            color="quadrant",
+            hover_data=["product_id", "category", "product_score", "abc_class"],
+            title=f"Median Views={pi['thresholds']['median_views']:,} | Median Conv={pi['thresholds']['median_conversion_rate']}%",
         )
-        fig_pie.update_layout(
-            template="plotly_dark",
-            margin=dict(l=20, r=20, t=40, b=20),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
+        fig_q.update_layout(template="plotly_dark")
+        st.plotly_chart(fig_q, use_container_width=True)
+
+        st.dataframe(
+            df_p[["product_id", "category", "price_band", "revenue_rank", "unit_rank", "rank_delta", "revenue", "units", "conversion_rate", "product_score", "highly_saleable", "abc_class", "quadrant"]],
+            use_container_width=True,
         )
-        st.plotly_chart(fig_pie, use_container_width=True)
+
+        col_a, col_b = st.columns(2)
+        with col_a:
+            card_header("Price-Band Performance by Category", src)
+            st.dataframe(pd.DataFrame(pi["price_bands"]), use_container_width=True)
+        with col_b:
+            card_header("Frequently Bought Together (Lift > 1)", src)
+            pairs = data["frequently_bought_together"]["pairs"]
+            if pairs:
+                st.dataframe(pd.DataFrame(pairs), use_container_width=True)
+            else:
+                st.write("No pairs meet current lift > 1 and min_support threshold.")
+
+    with tab_cust:
+        card_header("RFM Segmentation & Session Behavior", src)
+        st.caption("Metric definition: RFM segments (Champions, Loyal, At-risk, One-time buyers) + session-based abandonment hot spots.")
+        st.dataframe(pd.DataFrame(cust["rfm"]["segments"]), use_container_width=True)
+
+        c1, c2 = st.columns(2)
+        with c1:
+            card_header("Device Traffic vs. Conversion Share Gap", src)
+            df_d = pd.DataFrame(cust["device_gap"])
+            fig_d = px.bar(df_d, x="device", y=["traffic_share_pct", "conversion_share_pct"], barmode="group")
+            fig_d.update_layout(template="plotly_dark")
+            st.plotly_chart(fig_d, use_container_width=True)
+        with c2:
+            card_header("Session Quality (Buyers vs Non-Buyers)", src)
+            sq = cust["session_quality"]
+            st.metric("Buyer Avg Duration / Events", f"{sq['buyers']['avg_duration_sec']}s / {sq['buyers']['avg_events_per_session']} ev")
+            st.metric("Non-Buyer Avg Duration / Events", f"{sq['non_buyers']['avg_duration_sec']}s / {sq['non_buyers']['avg_events_per_session']} ev")
+
+        card_header("Session Cart Abandonment Hot Spots", src)
+        h1, h2, h3 = st.columns(3)
+        h1.dataframe(pd.DataFrame(cust["abandonment_hotspots"]["by_category"]), use_container_width=True)
+        h2.dataframe(pd.DataFrame(cust["abandonment_hotspots"]["by_device"]), use_container_width=True)
+        h3.dataframe(pd.DataFrame(cust["abandonment_hotspots"]["by_city"]), use_container_width=True)
+
+    with tab_tl:
+        card_header("Time, IST Peaks, Best Category per City & 2σ Risk", src)
+        st.caption("Metric definition: Hourly traffic anomalies flagged at |z| > 2.0; forecast uses 7-day moving average.")
+        df_h = pd.DataFrame(qual["hourly_series"])
+        fig_h = px.area(df_h, x="hour_utc", y="events", title=f"24h Bot-Filtered Traffic (μ+2σ = {qual['threshold_upper']:,})")
+        fig_h.add_hline(y=qual["threshold_upper"], line_dash="dash", line_color="red")
+        fig_h.update_layout(template="plotly_dark")
+        st.plotly_chart(fig_h, use_container_width=True)
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.dataframe(pd.DataFrame(tl["category_ist_peaks"] + tl["city_ist_peaks"]), use_container_width=True)
+        with c2:
+            st.dataframe(pd.DataFrame([{k: v for k, v in row.items() if k != "categories"} for row in tl["best_category_per_city"]]), use_container_width=True)
+
+        card_header("Next-Day Demand Forecast (Top 5 Products)", src)
+        st.caption(f"Method: {tl['demand_forecast']['method']} | Limits: {tl['demand_forecast']['limitations']}")
+        st.dataframe(pd.DataFrame([{k: v for k, v in row.items() if k != "daily_series"} for row in tl["demand_forecast"]["top5_products"]]), use_container_width=True)
+
+    with tab_rec:
+        card_header("Ranked Business Recommendations", src)
+        st.caption("Metric definition: Dynamic plain-English insights derived from MapReduce outputs, ranked by impact score.")
+        for r in recs:
+            st.markdown(f"**#{r['rank']} [{r['category']}]** — {r['text']} *(impact: {r['impact_score']:,.0f})*")
 
 
 if __name__ == "__main__":

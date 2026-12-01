@@ -10,7 +10,6 @@ import {
 } from 'recharts';
 import { fetchSummary, fetchHourly, fetchFunnel } from '../../services/api.js';
 import SourceBadge from '../../components/SourceBadge.jsx';
-import MetricTooltip from '../../components/MetricTooltip.jsx';
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx';
 import ErrorState from '../../components/ErrorState.jsx';
 import TiltCard from '../../components/TiltCard.jsx';
@@ -81,26 +80,30 @@ export default function OverviewTab() {
   }
 
   const {
-    totalEvents = 2000000,
-    views = 802574,
-    cartAdds = 360035,
-    purchases = 138275,
-    conversionRate = 17.23,
-    cartAbandonmentRate = 61.59,
-    peakHour = 10,
-    peakEvents = 84803,
-    source = 'hadoop'
+    totalEvents = 0,
+    sessions = 0,
+    views = 0,
+    cartAdds = 0,
+    purchases = 0,
+    conversionRate = 0,
+    cartAbandonmentRate = 0,
+    eventConversionRate = 0,
+    botSessionsExcluded = 0,
+    peakHour = 15,
+    peakEvents = 0,
+    source = 'demo'
   } = summary;
 
   const peakHourStr = String(peakHour).padStart(2, '0');
   const scaleOutHour = String((peakHour - 1 + 24) % 24).padStart(2, '0');
-  const droppedAtCheckout = cartAdds - purchases;
+  const totalSessions = funnelData?.totalSessions || sessions || 1;
   const funnel = funnelData?.stages || [
-    { stage: 'SEARCH', count: 699116 },
-    { stage: 'VIEW', count: views },
-    { stage: 'ADD_TO_CART', count: cartAdds },
-    { stage: 'PURCHASE', count: purchases }
+    { stage: 'SEARCH', count: 0 },
+    { stage: 'VIEW', count: 0 },
+    { stage: 'ADD_TO_CART', count: 0 },
+    { stage: 'PURCHASE', count: 0 }
   ];
+  const evLevel = funnelData?.eventLevel || { SEARCH: 0, VIEW: views, ADD_TO_CART: cartAdds, PURCHASE: purchases };
 
   return (
     <div className="tab-pane" role="tabpanel" id="tab-overview" aria-labelledby="tab-link-overview">
@@ -115,58 +118,46 @@ export default function OverviewTab() {
         <SourceBadge source={source} />
       </div>
 
-      {/* KPI Cards Row with Parallax TiltCard (+/-10deg) */}
+      {/* KPI Cards Row with Parallax TiltCard (+/-10deg), Live/Demo Badge & Metric Definitions */}
       <div className="kpis-grid" role="region" aria-label="Key Performance Indicators">
         <TiltCard maxTilt={10} className="kpi-card-panel kpi-events">
           <div className="kpi-card-head">
-            <span className="kpi-title">Total Ingested Events</span>
-            <MetricTooltip
-              title="Total Events"
-              formula="SEARCH + VIEW + ADD_TO_CART + PURCHASE"
-              description="Consolidated clickstream telemetry volume processed through YARN NodeManagers."
-            />
+            <span className="kpi-title">Valid Sessions / Events</span>
+            <SourceBadge source={source} />
           </div>
-          <b className="kpi-metric-val">{fmt(totalEvents)}</b>
-          <span className="kpi-meta-sub">Across 11 distributed HDFS blocks</span>
+          <b className="kpi-metric-val">{fmt(totalSessions)}</b>
+          <span className="kpi-meta-sub">{fmt(totalEvents)} events ({fmt(botSessionsExcluded)} bot sessions excluded)</span>
+          <small className="kpi-def-help">Metric definition: Human sessions after excluding high-velocity bot sessions.</small>
         </TiltCard>
 
         <TiltCard maxTilt={10} className="kpi-card-panel kpi-conversion">
           <div className="kpi-card-head">
-            <span className="kpi-title">Conversion Rate</span>
-            <MetricTooltip
-              title="Conversion Rate"
-              formula="conversionRate = (purchases / views) * 100"
-              description="Event-based purchase conversion efficiency across all catalog product views."
-            />
+            <span className="kpi-title">Session Conversion Rate</span>
+            <SourceBadge source={source} />
           </div>
           <b className="kpi-metric-val">{conversionRate.toFixed(2)}%</b>
-          <span className="kpi-meta-sub">{fmt(purchases)} finalized orders</span>
+          <span className="kpi-meta-sub">Event-level: {eventConversionRate.toFixed(2)}% ({fmt(purchases)} orders)</span>
+          <small className="kpi-def-help">Metric definition: Purchasing sessions / total valid sessions.</small>
         </TiltCard>
 
         <TiltCard maxTilt={10} className="kpi-card-panel kpi-abandonment">
           <div className="kpi-card-head">
-            <span className="kpi-title">Cart Abandonment Rate</span>
-            <MetricTooltip
-              title="Cart Abandonment"
-              formula="cartAbandonment = ((cartAdds - purchases) / cartAdds) * 100"
-              description="Proportion of shopping carts that failed to reach finalized checkout confirmation."
-            />
+            <span className="kpi-title">Session Cart Abandonment</span>
+            <SourceBadge source={source} />
           </div>
-          <b className="kpi-metric-val">{cartAbandonmentRate.toFixed(1)}%</b>
-          <span className="kpi-meta-sub">{fmt(droppedAtCheckout)} abandoned carts</span>
+          <b className="kpi-metric-val">{cartAbandonmentRate.toFixed(2)}%</b>
+          <span className="kpi-meta-sub">{fmt(funnel[2]?.dropOff || 0)} carted sessions dropped</span>
+          <small className="kpi-def-help">Metric definition: Carted sessions without purchase / carted sessions.</small>
         </TiltCard>
 
         <TiltCard maxTilt={10} className="kpi-card-panel kpi-peak">
           <div className="kpi-card-head">
             <span className="kpi-title">Peak Traffic Window</span>
-            <MetricTooltip
-              title="Peak Traffic Window"
-              formula="argMax_h(hourlyEvents[h])"
-              description="Critical hour with maximum concurrent visitor requests requiring compute capacity."
-            />
+            <SourceBadge source={hourlyData?.source || source} />
           </div>
           <b className="kpi-metric-val">{peakHourStr}:00 UTC</b>
-          <span className="kpi-meta-sub">{fmt(peakEvents)} hourly clicks</span>
+          <span className="kpi-meta-sub">{fmt(peakEvents)} human clicks in peak hour</span>
+          <small className="kpi-def-help">Metric definition: Hour with highest bot-filtered event count.</small>
         </TiltCard>
       </div>
 
@@ -248,25 +239,24 @@ export default function OverviewTab() {
         </div>
       </TiltCard>
 
-      {/* Pure-CSS Layered Isometric Funnel Section */}
+      {/* Pure-CSS Layered Isometric Funnel Section (Session-Based) */}
       <div className="panel wide">
         <div className="panel-title-row">
           <div>
-            <h3>E-Commerce Conversion Funnel & Drop-Off Analysis</h3>
+            <h3>Session-Based Conversion Funnel (Ordered Stages)</h3>
             <p className="sub">
-              Tracking journey loss from initial search query to finalized checkout payment.
+              Metric definition: Unique valid sessions reaching SEARCH → VIEW → ADD_TO_CART → PURCHASE.
             </p>
           </div>
-          <SourceBadge source={funnelData?.source || 'hadoop'} />
+          <SourceBadge source={funnelData?.source || source} />
         </div>
 
-        {/* Pure-CSS Layered Isometric Funnel with 3D/Flat toggle */}
-        <IsometricFunnel stages={funnel} totalEvents={totalEvents} />
+        <IsometricFunnel stages={funnel} totalEvents={totalSessions} />
 
         {/* 2D Pipeline summary cards */}
         <div className="funnel-pipeline-grid mt-4">
           {funnel.map((step, idx) => {
-            const pctOfTotal = totalEvents > 0 ? (step.count / totalEvents) * 100 : 0;
+            const pctOfTotal = totalSessions > 0 ? (step.count / totalSessions) * 100 : 0;
             return (
               <div key={step.stage} className="funnel-step-box">
                 <div className="funnel-step-header">
@@ -274,7 +264,7 @@ export default function OverviewTab() {
                   <span className="step-name">{step.stage}</span>
                 </div>
                 <div className="funnel-step-val">{fmt(step.count)}</div>
-                <div className="funnel-step-pct">{pctOfTotal.toFixed(1)}% of all traffic</div>
+                <div className="funnel-step-pct">{pctOfTotal.toFixed(1)}% of valid sessions</div>
 
                 {step.dropOff > 0 && (
                   <div className="funnel-drop-badge">
@@ -284,6 +274,10 @@ export default function OverviewTab() {
               </div>
             );
           })}
+        </div>
+
+        <div className="event-level-strip mt-3">
+          <strong>Event-level counts (for reference):</strong> SEARCH {fmt(evLevel.SEARCH)} → VIEW {fmt(evLevel.VIEW)} → ADD_TO_CART {fmt(evLevel.ADD_TO_CART)} → PURCHASE {fmt(evLevel.PURCHASE)}
         </div>
       </div>
     </div>

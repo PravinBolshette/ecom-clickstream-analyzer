@@ -157,3 +157,31 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
   - `CUST`: `Champions=9,359 (51.74% rev)`, `Loyal=10,373 (27.13% rev)`, `At-risk=3,822 (4.99% rev)`, `One-time buyers=12,531 (16.14% rev)`; Buyers `603.0s` / `8.54 events` vs Non-buyers `371.4s` / `5.64 events`.
   - `RECS`: `12` ranked dynamic insights generated.
 - **Status:** **PASS**
+
+---
+
+## 🖥️ Phase 6: Dashboards Verification (React 19 + Streamlit)
+
+### 1. Changes Implemented
+- **React (`clickstream-ui/src/`):**
+  - Added tabs: `Product Intelligence` (`ProductIntelligenceTab.jsx`), `Customers` (`CustomersTab.jsx`), `Time & Location` (`TimeLocationTab.jsx`), and `Recommendations` (`RecommendationsTab.jsx`) wired into `Home.jsx`.
+  - Updated `SourceBadge.jsx` to render explicit `Live` vs. `Demo` badges on every KPI card and panel.
+  - Updated `OverviewTab.jsx` with `"Metric definition:"` help text on every KPI card and ordered session-based funnel stages (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`, plus event-level counts for reference).
+- **Streamlit (`app.py`):**
+  - Refactored to consume `analytics.insights.build_all_insights(".")` with 5 tabs (`Overview`, `Product Intelligence`, `Customers`, `Time & Location`, `Recommendations`), `Live (cluster output)` / `Demo (fallback data)` badges on cards, metric definition captions, and session-based ordered Funnel chart.
+
+### 2. Verification Outputs
+- **Frontend Build & Lint:**
+  - `npm --prefix clickstream-ui run build`: `✓ built in 542ms`
+  - `npm --prefix clickstream-ui run lint`: `Found 0 warnings and 0 errors.` (`32` files)
+- **Live Express API Responses (`http://127.0.0.1:4000`, JWT-authenticated):**
+  ```json
+  LIVE_HEALTH: {"status":"HEALTHY","service":"clickstream-api","uptime":41}
+  LIVE_SUMMARY: {"source":"live","totalEvents":2000000,"sessions":268132,"views":708062,"cartAdds":221132,"purchases":88781,"searches":982025,"conversionRate":28.95,"cartAbandonmentRate":52.75,"eventConversionRate":12.54,"eventAbandonmentRate":59.85,"botSessionsExcluded":8436,"peakHour":15,"peakEvents":152004}
+  LIVE_FUNNEL: {"mode":"session-level","stages":[{"stage":"SEARCH","count":268132,"dropOff":0,"dropOffRate":0},{"stage":"VIEW","count":268132,"dropOff":103874,"dropOffRate":38.7},{"stage":"ADD_TO_CART","count":164258,"dropOff":86643,"dropOffRate":52.7},{"stage":"PURCHASE","count":77615,"dropOff":0,"dropOffRate":0}]}
+  LIVE_CLUSTER: {"source":"hadoop","live":true,"status":"HEALTHY","liveNodes":2}
+  ```
+- **Streamlit Verification (`app.py`):**
+  - `Streamlit AppTest`: `tabs=5 metrics=6 dataframes=10` (`Valid Human Sessions=268,132`, `Session Conversion Rate=28.95%`, `Session Cart Abandonment=52.75%`, `Bot Sessions Excluded=8,436`).
+  - Live server probe (`streamlit run app.py --server.port 8501 --server.headless true`): `STREAMLIT_HTTP=200 len=5381`.
+- **Status:** **PASS**

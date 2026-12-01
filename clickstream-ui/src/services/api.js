@@ -40,9 +40,10 @@ export async function fetchCategories() {
 export async function fetchProducts(params = {}) {
   const q = new URLSearchParams();
   if (params.category && params.category !== 'All') q.set('category', params.category);
-  if (params.minViews !== undefined) q.set('minViews', params.minViews);
-  if (params.viewPctl !== undefined) q.set('viewPctl', params.viewPctl);
-  if (params.convPctl !== undefined) q.set('convPctl', params.convPctl);
+  if (params.quadrant && params.quadrant !== 'All') q.set('quadrant', params.quadrant);
+  if (params.wRev !== undefined) q.set('wRev', params.wRev);
+  if (params.wV2c !== undefined) q.set('wV2c', params.wV2c);
+  if (params.wC2p !== undefined) q.set('wC2p', params.wC2p);
   const queryStr = q.toString() ? `?${q.toString()}` : '';
   return fetchJson(`/api/products${queryStr}`);
 }
@@ -65,4 +66,36 @@ export async function fetchFunnel() {
 
 export async function fetchCluster() {
   return fetchJson('/api/cluster');
+}
+
+export async function fetchInsightsProducts(params = {}) {
+  const q = new URLSearchParams();
+  if (params.wRev !== undefined) q.set('wRev', params.wRev);
+  if (params.wV2c !== undefined) q.set('wV2c', params.wV2c);
+  if (params.wC2p !== undefined) q.set('wC2p', params.wC2p);
+  const queryStr = q.toString() ? `?${q.toString()}` : '';
+  return fetchJson(`/api/insights/products${queryStr}`);
+}
+
+export async function fetchInsightsPairs(params = {}) {
+  const q = new URLSearchParams();
+  if (params.minSupport !== undefined) q.set('minSupport', params.minSupport);
+  const queryStr = q.toString() ? `?${q.toString()}` : '';
+  return fetchJson(`/api/insights/pairs${queryStr}`);
+}
+
+export async function fetchInsightsCustomers() {
+  return fetchJson('/api/insights/customers');
+}
+
+export async function fetchInsightsTimeLocation() {
+  return fetchJson('/api/insights/time-location');
+}
+
+export async function fetchInsightsQuality() {
+  return fetchJson('/api/insights/quality');
+}
+
+export async function fetchInsightsRecommendations() {
+  return fetchJson('/api/insights/recommendations');
 }
