@@ -1,0 +1,12 @@
+# docker-compose.debug.yml
+# Optional debug override binding Hadoop UIs strictly to loopback 127.0.0.1.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+
+services:
+  namenode:
+    ports:
+      - "127.0.0.1:9870:9870"
+
+  resourcemanager:
+    ports:
+      - "127.0.0.1:8088:8088"

@@ -285,3 +285,54 @@ Updated `benchmark_results.csv` (UTF-8 without BOM, LF endings):
 - **Why `3DN+2NM` achieved `1.68x` speedup (`84.0%` efficiency) instead of `2.00x`:**
   1. **Amdahl's Law:** Serial portions—YARN ApplicationMaster setup, JVM/Python startup, HDFS block metadata checks, and the single Reduce task (`1` reducer)—do not scale when adding a second NodeManager.
   2. **Shared Host Contention:** All containers still share the same single Docker host (`16` CPUs, `7.459 GiB` RAM, single disk I/O path), and `nodemanager2` has `2048 MB` YARN memory (`2` CPUs) compared to `nodemanager`'s `4096 MB` (`4` CPUs).
+
+---
+
+## 🔐 Syllabus Phase 3: VPC Network Segmentation & App-Tier Bastion (Unit VI)
+
+### 1. Network Segmentation & Static IPAM (`docker-compose.yml`, `Dockerfile.dashboard`, `docker-compose.debug.yml`)
+- **`public-tier` (`172.28.1.0/24`, external bridge):** Hosts only `dashboard-api` (`172.28.1.10`, publishing `0.0.0.0:4000->4000`).
+- **`private-data-tier` (`172.28.2.0/24`, `internal: true`):** Isolates all Hadoop nodes (`namenode` `.10`, `datanode1` `.11`, `datanode2` `.12`, `datanode3` `.13`, `resourcemanager` `.20`, `nodemanager` `.21`, `nodemanager2` `.22`) and `dashboard-api` (`172.28.2.40`). No Hadoop ports are published to the host; `docker-compose.debug.yml` binds `9870`/`8088` strictly to `127.0.0.1` for optional local debugging.
+- **Hostname-Check Fix:** Set `HDFS_CONF_dfs_namenode_datanode_registration_ip___hostname___check=false` on `namenode` so DataNodes registering by static IP on an `internal: true` Docker subnet without external DNS pass NameNode registration cleanly.
+
+### 2. Verification Outputs (`(a)` through `(e)`)
+- **(a) `docker network inspect`:**
+  - `cloud_computing_cp_public-tier`: `Internal=false`, `Subnet=172.28.1.0/24`, `dashboard-api=172.28.1.10/24`
+  - `cloud_computing_cp_private-data-tier`: `Internal=true`, `Subnet=172.28.2.0/24`, `namenode=172.28.2.10/24`, `datanode1=172.28.2.11/24`, `datanode2=172.28.2.12/24`, `resourcemanager=172.28.2.20/24`, `nodemanager=172.28.2.21/24`, `dashboard-api=172.28.2.40/24`
+- **(b) Host Port Exposure Check:** `host_port_4000: OPEN`; `9000`, `9870`, `8088`: `CLOSED/BLOCKED(rc=10035)`
+- **(c) NameNode JMX from `dashboard-api`:** `JMX_FROM_DASHBOARD: OK LiveNodesLen: 2`; `http://127.0.0.1:4000/api/cluster` -> `{"source":"hadoop","live":true,"liveNodes":2}`; `/api/summary` -> `{"source":"live","sessions":268132,"conversionRate":28.95}`
+- **(d) Isolation Test (`public-tier` only container → DataNode `172.28.2.11:9864`):** `PUBLIC_TO_DATANODE_BLOCKED: TimeoutError`
+- **(e) HDFS & MapReduce on Static IPs:**
+  - `hdfs dfsadmin -report`: `Live datanodes (2)` (`172.28.2.11:9866`, `172.28.2.12:9866`)
+  - `hdfs fsck /ecommerce/raw/clickstream.csv`: `HEALTHY`, `11` blocks, `0` under-replicated, `0` missing
+  - YARN MapReduce (`application_1796143913744_0001`): `VPC_MR_EXIT=0`, `Launched map tasks=11`, `Map input records=2000001`, `Combine output records=7126`, `Reduce output records=1025`.
+
+### 3. VPC Topology Diagram & Firewall Rule Table
+```text
+Internet / Host Browser (Public IP)
+        │  TCP :4000 (HTTPS/HTTP)
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│  VPC CIDR: 172.28.0.0/16                                  │
+│                                                           │
+│  ┌─ Public Subnet: 172.28.1.0/24 (public-tier) ────────┐  │
+│  │  [dashboard-api] 172.28.1.10 (Bastion / App Tier)   │  │
+│  └──────────────────────────┬──────────────────────────┘  │
+│                             │ Dual-homed NIC              │
+│  ┌─ Private Subnet: 172.28.2.0/24 (internal: true) ────┐  │
+│  │  [dashboard-api]   172.28.2.40                      │  │
+│  │  [namenode]        172.28.2.10 (:9000, :9870)       │  │
+│  │  [datanode1..3]    172.28.2.11-.13 (:9864, :9866)   │  │
+│  │  [resourcemanager] 172.28.2.20 (:8032, :8088)       │  │
+│  │  [nodemanager1..2] 172.28.2.21-.22 (:8042)          │  │
+│  └─────────────────────────────────────────────────────┘  │
+└───────────────────────────────────────────────────────────┘
+```
+
+| Source (Cloud Term) | Destination | Port / Protocol | Action | Cloud Mapping |
+|---|---|---|---|---|
+| Internet / Host (`0.0.0.0/0`) | `dashboard-api` (`172.28.1.10`) | `4000 / TCP` | **ALLOW** | Public Subnet Security Group (App Tier) |
+| Internet / Host (`0.0.0.0/0`) | `namenode` / `resourcemanager` | `9000, 9870, 8088 / TCP` | **DENY** | No IGW route / Private Subnet SG |
+| Public-only client (`172.28.1.x`) | `datanode1..3` (`172.28.2.11-.13`) | `9864, 9866 / TCP` | **DENY** | `internal: true` network isolation |
+| `dashboard-api` (`172.28.2.40`) | `namenode` (`172.28.2.10`) | `9870 / TCP` | **ALLOW** | Private Subnet SG (App → NameNode JMX) |
+| Private nodes (`172.28.2.0/24`) | `namenode`, `resourcemanager`, `datanode*` | `9000, 8032, 9866 / TCP` | **ALLOW** | Intra-VPC Data-Tier Security Group |
