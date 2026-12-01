@@ -216,3 +216,31 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
   - `pytest`: `33 passed in 5.52s`
   - HDFS: `/ecommerce/raw/clickstream.csv` (`172,894,881` B) and `/ecommerce/out/part-00000` (`32,507` B) verified.
   - API (`/api/summary`): `source="live"`, `totalEvents=2000000`, `sessions=268132`, `conversionRate=28.95`, `cartAbandonmentRate=52.75`.
+
+---
+
+## 🧱 Syllabus Phase 1: Container Virtualization & cgroup Resource Limits (Unit II)
+
+### 1. Configured cgroup Limits & Reservations (`docker-compose.yml`)
+Sized within the measured `7.459 GiB` (`7,638 MiB`) / `16` CPU Docker host (total hard memory limit `7.25 GiB`):
+- `namenode`: `640M` limit (`256M` reservation), `1.5` CPUs (`0.25` reserved)
+- `datanode1`: `512M` limit (`256M` reservation), `1.0` CPU (`0.25` reserved)
+- `datanode2`: `512M` limit (`256M` reservation), `1.0` CPU (`0.25` reserved)
+- `resourcemanager`: `640M` limit (`256M` reservation), `1.5` CPUs (`0.25` reserved)
+- `nodemanager`: `5G` (`5120M`) limit (`1536M` reservation, above `4096 MB` YARN container pool), `4.0` CPUs (`1.0` reserved)
+
+### 2. Verification (`docker stats --no-stream` & `docker inspect`)
+```text
+NAME              MEM USAGE / LIMIT   Memory (bytes)   MemoryReservation   NanoCpus
+namenode          311MiB / 640MiB     671088640        268435456           1500000000
+datanode1         227.7MiB / 512MiB   536870912        268435456           1000000000
+datanode2         230.4MiB / 512MiB   536870912        268435456           1000000000
+resourcemanager   380.8MiB / 640MiB   671088640        268435456           1500000000
+nodemanager       319.5MiB / 5GiB     5368709120       1610612736          4000000000
+```
+- **MapReduce Re-run under Limits:** `application_1796141813587_0001` (`LIMITS_MR_EXIT=0`, `Launched map tasks=11`, `Map input records=2000001`, `Combine output records=7126`, `Reduce output records=1025`).
+- **API Verification:** `/api/summary` -> `source="live"`, `sessions=268132`, `conversionRate=28.95`.
+
+### 3. Virtualization Note: Containers vs. VMs & cgroups
+- **Containers (OS-level virtualization):** All 5 Hadoop nodes share the Docker Linux VM kernel and isolate CPU/memory via Linux **cgroups** (`HostConfig.Memory`, `HostConfig.NanoCpus`) and **namespaces** (PID, network, mount). This is **cgroup resource isolation**, not memory ballooning.
+- **What a Hypervisor (VMs) would add:** A hypervisor (e.g., KVM, Xen, VMware ESXi) provides **hardware-level isolation** with a separate guest kernel per VM, strong security boundaries against kernel escapes, and dynamic hypervisor memory management techniques such as **memory ballooning** and live VM migration—at the cost of higher RAM/boot overhead.

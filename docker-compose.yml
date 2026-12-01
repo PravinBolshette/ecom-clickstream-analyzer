@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
 
   # ─── Hadoop NameNode (Master) ──────────────────────────────────────────────
@@ -21,6 +19,14 @@ services:
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
       - YARN_CONF_yarn_resourcemanager_hostname=resourcemanager
       - HDFS_CONF_dfs_namenode_heartbeat_recheck___interval=5000
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 640M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
     networks:
       - hadoop-net
 
@@ -34,6 +40,14 @@ services:
     environment:
       - SERVICE_PRECONDITION=namenode:9870
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
     networks:
       - hadoop-net
     depends_on:
@@ -49,6 +63,14 @@ services:
     environment:
       - SERVICE_PRECONDITION=namenode:9870
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
     networks:
       - hadoop-net
     depends_on:
@@ -65,6 +87,14 @@ services:
       - SERVICE_PRECONDITION=namenode:9000 namenode:9870 datanode1:9864 datanode2:9864
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
       - YARN_CONF_yarn_resourcemanager_hostname=resourcemanager
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 640M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
     networks:
       - hadoop-net
     depends_on:
@@ -86,6 +116,14 @@ services:
       - YARN_CONF_yarn_nodemanager_resource_memory___mb=4096
       - YARN_CONF_yarn_nodemanager_vmem___check___enabled=false
       - YARN_CONF_yarn_nodemanager_aux___services=mapreduce_shuffle
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 5G
+        reservations:
+          cpus: "1.0"
+          memory: 1536M
     networks:
       - hadoop-net
     depends_on:

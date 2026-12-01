@@ -68,6 +68,10 @@ docker exec -it namenode hdfs dfsadmin -report
 docker exec -it namenode bash
 ```
 
+### Container Virtualization & cgroup Resource Isolation (Unit II)
+- Each service defines `deploy.resources` limits and reservations (`namenode` `640M`/`1.5` CPU, `datanode1`/`2` `512M`/`1.0` CPU, `resourcemanager` `640M`/`1.5` CPU, `nodemanager` `5G`/`4.0` CPU above its `4096 MB` YARN pool).
+- **Containers vs. VMs:** Containers use Linux **cgroups** for CPU/memory resource isolation and **namespaces** for process/network isolation on a shared kernel (this is **cgroup resource isolation**, not hypervisor memory ballooning). A **hypervisor** (VMs) would add full hardware virtualization, separate guest OS kernels, stronger tenant isolation, and hypervisor techniques like memory ballooning at higher memory/boot overhead.
+
 ---
 
 ## 📥 Step 3: Ingest Data into HDFS & Test Fault Tolerance
