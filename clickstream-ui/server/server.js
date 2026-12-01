@@ -26,6 +26,14 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildAllInsights, computeProductIntelligence, computeFrequentlyBoughtTogether, subBot } from './insights.js';
 import { authenticateCredentials, createRequireAuth, requireRole } from './auth.js';
+import {
+  createSlaTracker,
+  computeSlaReport,
+  computeCostEstimate,
+  parseBenchmarkCsv,
+  readJsonSafe,
+  readTextSafe
+} from './sla_cost.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +82,16 @@ app.use(
   })
 );
 app.use(express.json());
+
+const slaTracker = createSlaTracker(2000);
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  const start = performance.now();
+  res.on('finish', () => {
+    slaTracker.record(res.statusCode, performance.now() - start);
+  });
+  return next();
+});
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -370,6 +388,9 @@ app.get('/api', (_req, res) => {
       '/api/hourly',
       '/api/funnel',
       '/api/cluster',
+      '/api/pipeline',
+      '/api/sla',
+      '/api/cost-estimate',
       '/api/metrics',
       '/api/login',
       '/api/insights',
@@ -903,6 +924,45 @@ app.get('/api/pipeline', requireRole('admin'), (_req, res) => {
       { stage: '4. Analytics Portal Tier', tech: 'Express JWT Gateway + React 19 / Streamlit', status: 'ACTIVE' }
     ]
   });
+});
+
+function resolveRepoCandidates(relPath) {
+  const roots = [process.env.DATA_DIR, DATA_DIR, path.join(__dirname, '..', '..'), '/workspace'].filter(Boolean);
+  return [...new Set(roots.map((r) => path.resolve(r, relPath)))];
+}
+
+// 8C. /api/sla (admin only - observed rolling-window SLA telemetry)
+app.get('/api/sla', requireRole('admin'), (_req, res) => {
+  const slaConfig = readJsonSafe(resolveRepoCandidates('config/sla.json'), {
+    rolling_window_seconds: 3600,
+    min_sample_requests: 20,
+    targets: { availability_pct_min: 99.9, api_p95_ms_max: 200, batch_2m_seconds_max: 60 }
+  });
+  const benchRows = parseBenchmarkCsv(readTextSafe(resolveRepoCandidates('benchmark_results.csv')));
+  const windowSec = Number(slaConfig.rolling_window_seconds || 3600);
+  const samples = slaTracker.getSamples(windowSec);
+  res.json(computeSlaReport(samples, slaConfig, benchRows));
+});
+
+// 8D. /api/cost-estimate (admin only - cloud cost simulation from real pricing + benchmarks)
+app.get('/api/cost-estimate', requireRole('admin'), (_req, res) => {
+  const pricingConfig = readJsonSafe(resolveRepoCandidates('config/pricing.json'), { providers: {} });
+  const benchRows = parseBenchmarkCsv(readTextSafe(resolveRepoCandidates('benchmark_results.csv')));
+  const manifest = readJsonSafe(resolveRepoCandidates('clickstream_manifest.json'), null);
+  let datasetBytes = Number(manifest?.size_bytes || 0);
+  if (!datasetBytes) {
+    for (const csvPath of resolveRepoCandidates('clickstream.csv')) {
+      try {
+        if (fs.existsSync(csvPath)) {
+          datasetBytes = fs.statSync(csvPath).size;
+          break;
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+  res.json(computeCostEstimate(pricingConfig, benchRows, datasetBytes || 172894881));
 });
 
 // 10. JWT Auth Login (rate-limited, env-only ADMIN/ANALYST credentials)

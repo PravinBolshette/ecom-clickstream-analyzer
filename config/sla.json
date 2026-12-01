@@ -1,0 +1,11 @@
+{
+  "rolling_window_seconds": 3600,
+  "max_samples": 2000,
+  "min_sample_requests": 20,
+  "targets": {
+    "availability_pct_min": 99.9,
+    "api_p95_ms_max": 200,
+    "batch_2m_seconds_max": 60
+  },
+  "note": "Availability and latency figures are measured only over the observed rolling window."
+}

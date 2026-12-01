@@ -1,0 +1,45 @@
+{
+  "simulation_disclaimer": "ASSUMPTION: Cost numbers are a simulation based on public on-demand list prices below and Docker container resource limits.",
+  "checked_date": "2026-12-01",
+  "hours_per_month": 730,
+  "daily_runs_per_month": 30,
+  "cluster_sizing": {
+    "description": "Mapped from docker-compose.yml cgroup limits: baseline 2DN+1NM (6 containers, 7.75 GiB RAM, 10.0 vCPU total limits) modeled as 3 x 2-vCPU/8-GiB VMs; scaled 3DN+2NM modeled as 4 VMs.",
+    "baseline_vm_count": 3,
+    "scaled_vm_count": 4,
+    "provisioned_disk_gb_per_datanode": 50
+  },
+  "providers": {
+    "gcp": {
+      "label": "GCP Compute Engine (e2-standard-2)",
+      "instance_type": "e2-standard-2 (2 vCPU, 8 GiB RAM)",
+      "region": "us-central1",
+      "vm_hourly_usd": 0.0670,
+      "storage_gb_month_usd": 0.10,
+      "storage_status": "ASSUMED - verify (Standard PD list estimate)",
+      "source_url": "https://cloud.google.com/compute/vm-instance-pricing",
+      "checked_date": "2026-12-01"
+    },
+    "azure": {
+      "label": "Azure Virtual Machines (Standard_B2ms)",
+      "instance_type": "Standard_B2ms (2 vCPU, 8 GiB RAM)",
+      "region": "eastus",
+      "vm_hourly_usd": 0.0832,
+      "storage_gb_month_usd": 0.10,
+      "storage_status": "ASSUMED - verify (Standard SSD estimate)",
+      "source_url": "https://azure.microsoft.com/en-us/pricing/details/virtual-machines/linux/",
+      "checked_date": "2026-12-01"
+    },
+    "aws": {
+      "label": "AWS EC2 (t3.large + EBS gp3)",
+      "instance_type": "t3.large (2 vCPU, 8 GiB RAM)",
+      "region": "us-east-1",
+      "vm_hourly_usd": 0.0832,
+      "storage_gb_month_usd": 0.08,
+      "storage_status": "Verified EBS gp3 baseline price",
+      "source_url": "https://aws.amazon.com/ec2/pricing/on-demand/",
+      "storage_source_url": "https://aws.amazon.com/ebs/pricing/",
+      "checked_date": "2026-12-01"
+    }
+  }
+}

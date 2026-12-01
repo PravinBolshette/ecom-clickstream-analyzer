@@ -99,3 +99,11 @@ export async function fetchInsightsQuality() {
 export async function fetchInsightsRecommendations() {
   return fetchJson('/api/insights/recommendations');
 }
+
+export async function fetchSla() {
+  return fetchJson('/api/sla');
+}
+
+export async function fetchCostEstimate() {
+  return fetchJson('/api/cost-estimate');
+}

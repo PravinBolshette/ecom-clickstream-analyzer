@@ -362,3 +362,39 @@ Internet / Host Browser (Public IP)
 3. **Customer — Network & Firewall Rules:** Configures VPC subnets (`public-tier` vs `private-data-tier`), keeps Hadoop/DB ports off the host, and restricts debug ports to `127.0.0.1`.
 4. **Customer — Application & API Security:** Applies Helmet HTTP headers, strict CORS allowlists, login rate-limiting, and constant-time password checks.
 5. **Customer — Data & Supply Chain:** Keeps `.env` untracked, validates MapReduce inputs/outputs, and applies `sslmode=require` when connecting to external managed DBs.
+
+---
+
+## 📊 Syllabus Phase 5: SLA Monitoring & Cloud Cost Estimator (Unit V)
+
+### 1. Real SLA Rolling-Window Telemetry (`config/sla.json`, `clickstream-ui/server/sla_cost.js`, `GET /api/sla`)
+- SLA targets (`config/sla.json`): availability `>= 99.9%`, API `p95 < 200 ms`, 2M-row MapReduce batch `< 60 s` over a `3600 s` rolling window (`min_sample_requests: 20`).
+- **Observed Window Honesty:** All availability and latency figures are measured only over the observed rolling window; below `20` samples `/api/sla` explicitly reports `Insufficient data`.
+- **Live HTTP Verification (`http://127.0.0.1:4000`, `2026-12-01`):**
+  - Initial probe (`request_count = 8 < 20`): `200 OK` -> `"compliance": "Insufficient data"`, `"availability_pct": 100`, `"latest_batch_2m_seconds": 49.99` (`3DN+2NM`).
+  - RBAC enforcement (`analyst` role): `/api/sla` -> `403`, `/api/cost-estimate` -> `403`.
+  - After 22 additional requests (`request_count = 33 >= 20`, `error_5xx_count = 0`):
+    ```json
+    {
+      "compliance": "Met",
+      "observed_window_seconds": 3600,
+      "request_count": 33,
+      "availability_pct": 100,
+      "latency_ms": { "p50": 5.48, "p95": 13.46, "p99": 883.41 },
+      "latest_batch_2m_seconds": 49.99,
+      "latest_batch_config": "3DN+2NM",
+      "target_checks": { "availability_met": true, "p95_latency_met": true, "batch_runtime_met": true },
+      "note": "Availability and latency figures are measured only over the observed rolling window."
+    }
+    ```
+
+### 2. Cloud Cost & Billing Simulator (`config/pricing.json`, `GET /api/cost-estimate`)
+- **Simulation Notice:** All cloud cost numbers are a **simulation** based on stated public on-demand pricing assumptions checked `2026-12-01` and measured 2M-row MapReduce mean runtime (`93.37 s` for `2DN+1NM`, `55.59 s` for `3DN+2NM`, `0.161 GB` raw dataset).
+- Verified rates modeled across a 3-VM cluster (`vm_count = 3`) vs Local Docker (`$0.00`):
+  | Environment / Provider | Instance (`us-central1` / `eastus` / `us-east-1`) | Cluster `$/hr` | Cost / 2M Run | Cost / 1M Rows | Monthly 24x7 (`730h`) | Monthly On-Demand (`30` runs) | Disk `repl=2` vs `repl=3` (`$/mo`, 50GB/DN) |
+  |---|---|---|---|---|---|---|---|
+  | **Local Docker** | Single-host Compose | `$0.0000` | `$0.000000` | `$0.000000` | `$0.00` | `$0.0000` | `$0.00` vs `$0.00` |
+  | **GCP Compute Engine** | `e2-standard-2` (`$0.0670/hr`) | `$0.2010` | `$0.005213` | `$0.002607` | `$146.73` | `$0.1564` | `$10.00` vs `$15.00` (`$0.10` ASSUMED) |
+  | **Azure Virtual Machines** | `Standard_B2ms` (`$0.0832/hr`) | `$0.2496` | `$0.006474` | `$0.003237` | `$182.21` | `$0.1942` | `$10.00` vs `$15.00` (`$0.10` ASSUMED) |
+  | **AWS EC2 + EBS gp3** | `t3.large` (`$0.0832/hr`) | `$0.2496` | `$0.006474` | `$0.003237` | `$182.21` | `$0.1942` | `$8.00` vs `$12.00` (`$0.08` gp3 verified) |
+- **Unit Tests & UI Build:** `node --test clickstream-ui/server/auth.test.js clickstream-ui/server/sla_cost.test.js` -> `5 passed`; `npm --prefix clickstream-ui run lint` -> `0 errors, 0 warnings`; `npm --prefix clickstream-ui run build` -> built cleanly (`642ms`); `pytest` -> `33 passed in 7.13s`.
