@@ -82,11 +82,13 @@ export default function ProductsTab() {
     });
   }, [searchedProducts, sortField, sortAsc]);
 
+  // All raw products for current filter
+  const rawProducts = useMemo(() => data?.products || [], [data]);
+
   // High Interest, Low Conversion Friction Products
   const frictionProducts = useMemo(() => {
-    const list = data?.products || [];
-    return list.filter((p) => p.frictionFlag);
-  }, [data]);
+    return rawProducts.filter((p) => p.frictionFlag);
+  }, [rawProducts]);
 
   const handleSort = (field) => {
     if (sortField === field) {
@@ -259,16 +261,17 @@ export default function ProductsTab() {
               <Tooltip
                 cursor={{ strokeDasharray: '3 3' }}
                 content={({ payload }) => {
-                  if (!payload || !payload.length) return null;
+                  if (!payload || !payload.length || !payload[0]?.payload) return null;
                   const d = payload[0].payload;
+                  if (!d) return null;
                   return (
                     <div className="custom-chart-tooltip">
                       <div className="tooltip-head">
-                        <strong>{d.id}</strong> ({d.category})
+                        <strong>{d.id || 'N/A'}</strong> ({d.category || 'N/A'})
                       </div>
                       <div>Views: <b>{fmt(d.views)}</b></div>
                       <div>Purchases: <b>{fmt(d.purchases)}</b></div>
-                      <div>Conversion: <b>{d.conversionRate.toFixed(2)}%</b></div>
+                      <div>Conversion: <b>{(d.conversionRate || 0).toFixed(2)}%</b></div>
                       {d.frictionFlag && (
                         <div className="tooltip-friction-badge">⚠️ Friction Product</div>
                       )}

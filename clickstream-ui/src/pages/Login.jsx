@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-const API = import.meta.env.VITE_API || 'http://localhost:4000';
+const HeroScene3D = lazy(() => import('../components/HeroScene3D.jsx'));
+
+const API = import.meta.env.VITE_API || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:4000' : '');
 
 export default function Login() {
   const [username, setUsername] = useState('admin');
@@ -9,6 +11,12 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  const handleFillDemo = (u = 'admin', p = 'clickstream123') => {
+    setUsername(u);
+    setPassword(p);
+    setError('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -41,6 +49,12 @@ export default function Login() {
   return (
     <div className="login-layout">
       <section className="login-hero-pane">
+        <div className="login-hero-3d-bg" aria-hidden="true">
+          <Suspense fallback={null}>
+            <HeroScene3D />
+          </Suspense>
+        </div>
+
         <div className="login-hero-content">
           <div className="logo-badge">Hadoop + MapReduce</div>
           <h1 className="login-brand">Clickstream</h1>
@@ -64,7 +78,7 @@ export default function Login() {
 
           {error && (
             <div className="login-error-banner" role="alert">
-              <span>{error}</span>
+              <span>⚠️ {error}</span>
             </div>
           )}
 
@@ -104,7 +118,15 @@ export default function Login() {
 
           <footer className="login-card-footer">
             <p className="demo-credentials-note">
-              <strong>Demo credentials:</strong> <code>admin</code> / <code>clickstream123</code>
+              <span>Demo credentials:</span>
+              <button
+                type="button"
+                className="credential-chip"
+                onClick={() => handleFillDemo('admin', 'clickstream123')}
+                title="Click to auto-fill demo credentials"
+              >
+                <code>admin</code> / <code>clickstream123</code>
+              </button>
             </p>
           </footer>
         </div>
