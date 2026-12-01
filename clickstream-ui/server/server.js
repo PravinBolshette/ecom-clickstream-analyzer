@@ -24,6 +24,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { buildAllInsights, computeProductIntelligence, computeFrequentlyBoughtTogether, subBot } from './insights.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -224,103 +225,81 @@ function resolveDataFiles() {
   return Array.from(new Set(candidates));
 }
 
+let _insightsCache = { signature: '', data: null };
+
+function getCachedInsights() {
+  const files = resolveDataFiles();
+  const signature = files
+    .map((fp) => {
+      try {
+        const st = fs.statSync(fp);
+        return `${fp}:${st.mtimeMs}:${st.size}`;
+      } catch {
+        return fp;
+      }
+    })
+    .join('|');
+  if (_insightsCache.data && _insightsCache.signature === signature) {
+    return _insightsCache.data;
+  }
+  const built = buildAllInsights(files);
+  _insightsCache = { signature, data: built };
+  return built;
+}
+
 // ── SAFE PARSER FOR ALL PART-* FILES ─────────────────────────────────────────
 function loadHadoopData() {
-  const filePaths = resolveDataFiles();
-  if (filePaths.length === 0) return null;
+  const ins = getCachedInsights();
+  if (ins.source !== 'live') return null;
+  const r = ins.raw || {};
+  const hourlyObj = subBot(r, 'HOURLY');
+  const hourly = {};
+  for (const [k, v] of Object.entries(hourlyObj)) {
+    const h = Number(k);
+    if (!Number.isNaN(h) && h >= 0 && h < 24) hourly[h] = v;
+  }
+  const prodView = subBot(r, 'PROD_VIEW');
+  const prodPurchase = r.PROD_PURCHASE || {};
+  const prodCart = r.PROD_CART || {};
+  const prodCat = {};
+  for (const k of Object.keys(r.PROD_META || {})) {
+    const parts = k.split('|');
+    if (parts.length >= 2) prodCat[parts[0]] = parts[1];
+  }
+  const catView = subBot(r, 'CAT_VIEW');
+  const devView = subBot(r, 'DEVICE_VIEW');
+  const locView = subBot(r, 'LOC_VIEW');
 
-  const raw = {
-    funnel: {},
-    hourly: {},
-    prodView: {},
-    prodPurchase: {},
-    prodCart: {},
-    prodCat: {},
-    catAction: {},
-    devAction: {},
-    cityAction: {}
-  };
-
-  let validLinesParsed = 0;
-
-  for (const filePath of filePaths) {
-    try {
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) continue;
-      const content = fs.readFileSync(filePath, 'utf8');
-      const lines = content.split(/\r?\n/);
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-
-        const parts = trimmed.split('\t');
-        if (parts.length < 2) continue; // Skip malformed lines
-
-        let metric = parts[0].trim();
-        let key = parts.length >= 3 ? parts[1].trim() : '';
-        const countStr = parts.length >= 3 ? parts[2].trim() : parts[1].trim();
-        const count = Number(countStr);
-        if (isNaN(count)) continue;
-
-        // Support piped keys like CAT|Electronics|VIEW in 2-column format
-        if (parts.length === 2 && metric.includes('|')) {
-          const sub = metric.split('|');
-          metric = sub[0];
-          key = sub.slice(1).join('|');
-        }
-
-        if (metric === 'FUNNEL') {
-          const act = key.toUpperCase();
-          raw.funnel[act] = (raw.funnel[act] || 0) + count;
-          validLinesParsed++;
-        } else if (metric === 'HOURLY') {
-          const h = Number(key);
-          if (!isNaN(h) && h >= 0 && h < 24) {
-            raw.hourly[h] = (raw.hourly[h] || 0) + count;
-            validLinesParsed++;
-          }
-        } else if (metric === 'PROD_VIEW') {
-          raw.prodView[key] = (raw.prodView[key] || 0) + count;
-          validLinesParsed++;
-        } else if (metric === 'PROD_PURCHASE') {
-          raw.prodPurchase[key] = (raw.prodPurchase[key] || 0) + count;
-          validLinesParsed++;
-        } else if (metric === 'PROD_CART') {
-          raw.prodCart[key] = (raw.prodCart[key] || 0) + count;
-          validLinesParsed++;
-        } else if (metric === 'PROD_CAT') {
-          const [pId, cat] = key.split('|');
-          if (pId && cat) raw.prodCat[pId] = cat;
-          validLinesParsed++;
-        } else if (metric === 'CAT') {
-          const [cat, act] = key.split('|');
-          if (cat && act) {
-            if (!raw.catAction[cat]) raw.catAction[cat] = {};
-            raw.catAction[cat][act.toUpperCase()] = (raw.catAction[cat][act.toUpperCase()] || 0) + count;
-            validLinesParsed++;
-          }
-        } else if (metric === 'DEV') {
-          const [dev, act] = key.split('|');
-          if (dev && act) {
-            if (!raw.devAction[dev]) raw.devAction[dev] = {};
-            raw.devAction[dev][act.toUpperCase()] = (raw.devAction[dev][act.toUpperCase()] || 0) + count;
-            validLinesParsed++;
-          }
-        } else if (metric === 'CITY') {
-          const [city, act] = key.split('|');
-          if (city && act) {
-            if (!raw.cityAction[city]) raw.cityAction[city] = {};
-            raw.cityAction[city][act.toUpperCase()] = (raw.cityAction[city][act.toUpperCase()] || 0) + count;
-            validLinesParsed++;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn(`[SafeParser] Skipped file ${filePath} due to read error:`, err.message);
+  const catAction = {};
+  for (const c of CATEGORIES) {
+    if ((catView[c] || 0) || (r.CAT_CART?.[c] || 0) || (r.CAT_PURCHASE?.[c] || 0)) {
+      catAction[c] = { VIEW: catView[c] || 0, ADD_TO_CART: r.CAT_CART?.[c] || 0, PURCHASE: r.CAT_PURCHASE?.[c] || 0 };
+    }
+  }
+  const devAction = {};
+  for (const d of DEVICES) {
+    if ((devView[d] || 0) || (r.DEVICE_CART?.[d] || 0) || (r.DEVICE_PURCHASE?.[d] || 0)) {
+      devAction[d] = { VIEW: devView[d] || 0, ADD_TO_CART: r.DEVICE_CART?.[d] || 0, PURCHASE: r.DEVICE_PURCHASE?.[d] || 0 };
+    }
+  }
+  const cityAction = {};
+  for (const city of LOCATIONS) {
+    if ((locView[city] || 0) || (r.LOC_CART?.[city] || 0) || (r.LOC_PURCHASE?.[city] || 0)) {
+      cityAction[city] = { VIEW: locView[city] || 0, ADD_TO_CART: r.LOC_CART?.[city] || 0, PURCHASE: r.LOC_PURCHASE?.[city] || 0 };
     }
   }
 
-  return validLinesParsed > 0 ? raw : null;
+  return {
+    funnel: r.FUNNEL || {},
+    hourly,
+    prodView,
+    prodPurchase,
+    prodCart,
+    prodCat,
+    catAction,
+    devAction,
+    cityAction
+  };
 }
 
 // ── DATA ACCESS / ENRICHMENT HELPER ──────────────────────────────────────────
@@ -427,7 +406,14 @@ app.get('/api', (_req, res) => {
       '/api/funnel',
       '/api/cluster',
       '/api/metrics',
-      '/api/login'
+      '/api/login',
+      '/api/insights',
+      '/api/insights/products',
+      '/api/insights/pairs',
+      '/api/insights/customers',
+      '/api/insights/time-location',
+      '/api/insights/quality',
+      '/api/insights/recommendations'
     ]
   });
 });
@@ -442,8 +428,9 @@ app.get('/api/health', (_req, res) => {
 });
 
 // 1. /api/summary
-// Returns high-level executive KPIs
+// Returns high-level executive KPIs (session-based + event-level)
 app.get('/api/summary', (_req, res) => {
+  const ins = getCachedInsights();
   const store = getEnrichedStore();
   const { funnel, hourly } = store;
 
@@ -451,23 +438,24 @@ app.get('/api/summary', (_req, res) => {
   const carts = funnel.ADD_TO_CART || 0;
   const purchases = funnel.PURCHASE || 0;
   const searches = funnel.SEARCH || 0;
-
   const totalEvents = searches + views + carts + purchases;
-  const conversionRate = views > 0 ? (purchases / views) * 100 : 0;
-  const cartAbandonmentRate = carts > 0 ? ((carts - purchases) / carts) * 100 : 0;
 
-  const peak = hourly.reduce((max, curr) => (curr.events > max.events ? curr : max), { hour: 10, events: 0 });
+  const sess = ins.funnel_comparison.session_level;
+  const peak = hourly.reduce((max, curr) => (curr.events > max.events ? curr : max), { hour: 15, events: 0 });
 
   res.json({
-    source: store.funnelSource,
+    source: ins.source,
     totalEvents,
-    sessions: 19000, // Normalized sessions count across simulated 5,000 users
+    sessions: sess.total_sessions,
     views,
     cartAdds: carts,
     purchases,
     searches,
-    conversionRate: Number(conversionRate.toFixed(2)),
-    cartAbandonmentRate: Number(cartAbandonmentRate.toFixed(2)),
+    conversionRate: sess.conversion_rate,
+    cartAbandonmentRate: sess.cart_abandonment_rate,
+    eventConversionRate: Number((views > 0 ? (purchases / views) * 100 : 0).toFixed(2)),
+    eventAbandonmentRate: Number((carts > 0 ? ((carts - purchases) / carts) * 100 : 0).toFixed(2)),
+    botSessionsExcluded: ins.quality_risk.bot_sessions_excluded,
     peakHour: peak.hour,
     peakEvents: peak.events
   });
@@ -525,53 +513,50 @@ app.get('/api/categories', (_req, res) => {
   });
 });
 
-// 3. /api/products?category=&minViews=&viewPctl=&convPctl=
-// Per-product table & friction detection
+// 3. /api/products?category=&quadrant=&wRev=&wV2c=&wC2p=
+// Product intelligence with median-split Quadrants (Stars, Hidden gems, Traffic traps, Dogs)
 app.get('/api/products', (req, res) => {
-  const store = getEnrichedStore();
+  const ins = getCachedInsights();
   const categoryFilter = req.query.category || 'All';
-  const minViewsThreshold = Number(req.query.minViews) || 50;
-  const viewPercentileThreshold = Number(req.query.viewPctl) || 75;
-  const convPercentileThreshold = Number(req.query.convPctl) || 25;
+  const quadrantFilter = req.query.quadrant || 'All';
+  const hasCustomWeights = req.query.wRev !== undefined || req.query.wV2c !== undefined || req.query.wC2p !== undefined;
+  const prodIntel = hasCustomWeights
+    ? computeProductIntelligence(ins.raw, {
+        revenue: Number(req.query.wRev ?? 0.5),
+        view_to_cart: Number(req.query.wV2c ?? 0.25),
+        cart_to_purchase: Number(req.query.wC2p ?? 0.25)
+      })
+    : ins.product_intelligence;
 
-  let filtered = store.products;
+  let filtered = prodIntel.products;
   if (categoryFilter && categoryFilter !== 'All') {
     filtered = filtered.filter((p) => p.category.toLowerCase() === categoryFilter.toLowerCase());
   }
+  if (quadrantFilter && quadrantFilter !== 'All') {
+    filtered = filtered.filter((p) => p.quadrant === quadrantFilter);
+  }
 
-  // Calculate dynamic friction boundaries within current filtered population
-  const qualified = filtered.filter((p) => p.views >= minViewsThreshold);
-  const viewsList = qualified.map((p) => p.views);
-  const convList = qualified.map((p) => p.conversionRate);
-
-  const p75Views = percentile(viewsList, viewPercentileThreshold);
-  const p25Conv = percentile(convList, convPercentileThreshold);
-
-  let frictionCount = 0;
-  const productsWithFlags = filtered.map((p) => {
-    // Friction criteria: views >= 75th percentile AND convRate <= 25th percentile AND views >= minViews
-    const isFriction = p.views >= minViewsThreshold && p.views >= p75Views && p.conversionRate <= p25Conv;
-    if (isFriction) frictionCount++;
-
-    return {
-      ...p,
-      frictionFlag: isFriction
-    };
-  });
+  const mapped = filtered.map((p) => ({
+    ...p,
+    id: p.product_id,
+    cartAdds: p.carts,
+    purchases: p.units,
+    conversionRate: p.conversion_rate,
+    frictionFlag: p.quadrant === 'Traffic traps'
+  }));
 
   res.json({
-    source: store.productSource,
+    source: ins.source,
     categoryFilter,
-    thresholds: {
-      minViews: minViewsThreshold,
-      viewPercentile: viewPercentileThreshold,
-      convPercentile: convPercentileThreshold,
-      p75Views: Number(p75Views.toFixed(0)),
-      p25ConversionRate: Number(p25Conv.toFixed(2))
-    },
-    totalProducts: productsWithFlags.length,
-    frictionCount,
-    products: productsWithFlags
+    quadrantFilter,
+    thresholds: prodIntel.thresholds,
+    weights: prodIntel.weights,
+    quadrant_counts: prodIntel.quadrant_counts,
+    abc_summary: prodIntel.abc_summary,
+    price_bands: prodIntel.price_bands,
+    totalProducts: mapped.length,
+    frictionCount: mapped.filter((p) => p.quadrant === 'Traffic traps').length,
+    products: mapped
   });
 });
 
@@ -682,59 +667,124 @@ app.get('/api/hourly', (_req, res) => {
 });
 
 // 7. /api/funnel
-// Conversion funnel stages with drop-off analysis
+// Session-based conversion funnel in ordered stages (plus event-level breakdown)
 app.get('/api/funnel', (_req, res) => {
-  const store = getEnrichedStore();
-  const { funnel } = store;
+  const ins = getCachedInsights();
+  const sess = ins.funnel_comparison.session_level;
+  const ev = ins.funnel_comparison.event_level;
 
-  const views = funnel.VIEW || 0;
-  const carts = funnel.ADD_TO_CART || 0;
-  const purchases = funnel.PURCHASE || 0;
-  const searches = funnel.SEARCH || 0;
-
-  const conversionRate = views > 0 ? (purchases / views) * 100 : 0;
-  const cartAbandonmentRate = carts > 0 ? ((carts - purchases) / carts) * 100 : 0;
-
-  const droppedBeforeCart = Math.max(views - carts, 0);
-  const droppedAtCheckout = Math.max(carts - purchases, 0);
+  const droppedAfterSearch = Math.max(sess.SEARCH - sess.VIEW, 0);
+  const droppedBeforeCart = Math.max(sess.VIEW - sess.ADD_TO_CART, 0);
+  const droppedAtCheckout = Math.max(sess.ADD_TO_CART - sess.PURCHASE, 0);
 
   const stages = [
     {
       stage: 'SEARCH',
-      count: searches,
-      dropOff: 0,
-      dropOffRate: 0
+      count: sess.SEARCH,
+      dropOff: droppedAfterSearch,
+      dropOffRate: sess.SEARCH > 0 ? Number(((droppedAfterSearch / sess.SEARCH) * 100).toFixed(1)) : 0
     },
     {
       stage: 'VIEW',
-      count: views,
+      count: sess.VIEW,
       dropOff: droppedBeforeCart,
-      dropOffRate: views > 0 ? Number(((droppedBeforeCart / views) * 100).toFixed(1)) : 0
+      dropOffRate: sess.VIEW > 0 ? Number(((droppedBeforeCart / sess.VIEW) * 100).toFixed(1)) : 0
     },
     {
       stage: 'ADD_TO_CART',
-      count: carts,
+      count: sess.ADD_TO_CART,
       dropOff: droppedAtCheckout,
-      dropOffRate: Number(cartAbandonmentRate.toFixed(1))
+      dropOffRate: sess.ADD_TO_CART > 0 ? Number(((droppedAtCheckout / sess.ADD_TO_CART) * 100).toFixed(1)) : 0
     },
     {
       stage: 'PURCHASE',
-      count: purchases,
+      count: sess.PURCHASE,
       dropOff: 0,
       dropOffRate: 0
     }
   ];
 
   res.json({
-    source: store.funnelSource,
-    views,
-    cartAdds: carts,
-    purchases,
-    searches,
-    conversionRate: Number(conversionRate.toFixed(2)),
-    cartAbandonmentRate: Number(cartAbandonmentRate.toFixed(2)),
+    source: ins.source,
+    mode: 'session-level',
+    totalSessions: sess.total_sessions,
+    views: sess.VIEW,
+    cartAdds: sess.ADD_TO_CART,
+    purchases: sess.PURCHASE,
+    searches: sess.SEARCH,
+    conversionRate: sess.conversion_rate,
+    cartAbandonmentRate: sess.cart_abandonment_rate,
+    eventLevel: ev,
     stages
   });
+});
+
+// 7B. Phase 5 Business Analyzer Endpoints
+app.get('/api/insights', (req, res) => {
+  const ins = getCachedInsights();
+  const hasWeights = req.query.wRev !== undefined || req.query.wV2c !== undefined || req.query.wC2p !== undefined;
+  const hasMinSup = req.query.minSupport !== undefined;
+  const prodIntel = hasWeights
+    ? computeProductIntelligence(ins.raw, {
+        revenue: Number(req.query.wRev ?? 0.5),
+        view_to_cart: Number(req.query.wV2c ?? 0.25),
+        cart_to_purchase: Number(req.query.wC2p ?? 0.25)
+      })
+    : ins.product_intelligence;
+  const pairs = hasMinSup
+    ? computeFrequentlyBoughtTogether(ins.raw, Number(req.query.minSupport), 10)
+    : ins.frequently_bought_together;
+  res.json({
+    source: ins.source,
+    funnel_comparison: ins.funnel_comparison,
+    product_intelligence: prodIntel,
+    frequently_bought_together: pairs,
+    customer_behavior: ins.customer_behavior,
+    time_location: ins.time_location,
+    quality_risk: ins.quality_risk,
+    recommendations: ins.recommendations
+  });
+});
+
+app.get('/api/insights/products', (req, res) => {
+  const ins = getCachedInsights();
+  const hasWeights = req.query.wRev !== undefined || req.query.wV2c !== undefined || req.query.wC2p !== undefined;
+  const data = hasWeights
+    ? computeProductIntelligence(ins.raw, {
+        revenue: Number(req.query.wRev ?? 0.5),
+        view_to_cart: Number(req.query.wV2c ?? 0.25),
+        cart_to_purchase: Number(req.query.wC2p ?? 0.25)
+      })
+    : ins.product_intelligence;
+  res.json({ source: ins.source, ...data });
+});
+
+app.get('/api/insights/pairs', (req, res) => {
+  const ins = getCachedInsights();
+  const data = req.query.minSupport !== undefined
+    ? computeFrequentlyBoughtTogether(ins.raw, Number(req.query.minSupport), 10)
+    : ins.frequently_bought_together;
+  res.json({ source: ins.source, ...data });
+});
+
+app.get('/api/insights/customers', (_req, res) => {
+  const ins = getCachedInsights();
+  res.json({ source: ins.source, ...ins.customer_behavior });
+});
+
+app.get('/api/insights/time-location', (_req, res) => {
+  const ins = getCachedInsights();
+  res.json({ source: ins.source, ...ins.time_location });
+});
+
+app.get('/api/insights/quality', (_req, res) => {
+  const ins = getCachedInsights();
+  res.json({ source: ins.source, ...ins.quality_risk });
+});
+
+app.get('/api/insights/recommendations', (_req, res) => {
+  const ins = getCachedInsights();
+  res.json({ source: ins.source, recommendations: ins.recommendations });
 });
 
 // 8. /api/cluster

@@ -136,3 +136,24 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
   ```
 - **`.env` Tracking Check:** `.env` remains untracked (`git status` confirms `.env` is ignored).
 - **Status:** **PASS**
+
+---
+
+## 🧠 Phase 5: Business Analytics Layer (`analytics/insights.py` + Express `/api/insights/*`)
+
+### 1. Implemented Capabilities (Reading TSV Outputs Only)
+- **Product Intelligence:** Revenue & unit rankings side by side (`rank_delta`), configurable `0–100` Product Score (`w_rev=0.50`, `w_v2c=0.25`, `w_c2p=0.25`) with top-10 `"Highly saleable"`, median-split Quadrants (`Stars`, `Hidden gems`, `Traffic traps`, `Dogs`), Pareto ABC (`80% / 15% / 5%`), and category-level price-band performance (`Budget`, `Mid`, `Premium`).
+- **Frequently Bought Together:** Support, confidence, and lift from `PAIR` / `PAIR_ITEM` / `PAIR_BASKETS` (`lift > 1.0`, configurable `min_support`).
+- **Customer & Behavior:** RFM segmentation (`Champions`, `Loyal`, `At-risk`, `One-time buyers`), session-based cart abandonment hot spots by category/device/city, device traffic vs. conversion share gap, and buyer vs. non-buyer session quality.
+- **Time & Location:** IST peak hours per category and city, best category per city, and 7-day Simple Moving Average next-day demand forecast for top 5 products (with stated method and limits).
+- **Quality & Risk + Recommendations:** 2-standard-deviation hourly anomaly detection, bot-session exclusion reporting (`8,436` sessions), and 12 dynamic plain-English recommendations ranked by impact.
+
+### 2. Verification Outputs
+- **Unit Tests (`python -B -m pytest -v -p no:cacheprovider`):** All generator, MapReduce, and insights tests pass (including tests on live cluster `part-*` files).
+- **Live Express API Verification (`port 4098`, JWT-authenticated):**
+  - `SUMMARY`: `source="live"`, `sessions=268132`, `conversionRate=28.95%`, `cartAbandonmentRate=52.75%`, `botSessionsExcluded=8436`, `peakHour=15` (`152,004` human events).
+  - `PRODS`: `quadrants={"Stars":11,"Hidden gems":14,"Traffic traps":14,"Dogs":11}`, `abc={"A":18 (81.4%), "B":14 (13.61%), "C":18 (5.0%)}`.
+  - `PAIRS`: `qualifying_count=2` (`P1005|P1025` lift `1.259`, `P1027|P1047` lift `1.075` across `164,258` baskets).
+  - `CUST`: `Champions=9,359 (51.74% rev)`, `Loyal=10,373 (27.13% rev)`, `At-risk=3,822 (4.99% rev)`, `One-time buyers=12,531 (16.14% rev)`; Buyers `603.0s` / `8.54 events` vs Non-buyers `371.4s` / `5.64 events`.
+  - `RECS`: `12` ranked dynamic insights generated.
+- **Status:** **PASS**
