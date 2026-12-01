@@ -195,3 +195,24 @@ rows,run,file_size_bytes,block_count,elapsed_seconds
 - `npm --prefix clickstream-ui run lint`: `Found 0 warnings and 0 errors.` (`32` files)
 - `npm --prefix clickstream-ui run build`: `✓ built in 608ms`
 - **Status:** **PASS**
+
+---
+
+# 🎓 Cloud Computing Syllabus Features (Units I–VI)
+
+## 📌 Syllabus Phase 0: Host & Container Resource Baseline
+
+- **Host Resources Available to Docker (`docker info`):**
+  - `CPUs=16`, `MemTotal=8,008,667,136` bytes (`7.459 GiB`)
+- **Container Status (`docker compose ps`):** All `5` containers (`namenode`, `datanode1`, `datanode2`, `resourcemanager`, `nodemanager`) `Up (healthy)`.
+- **Unbounded Baseline (`docker stats --no-stream`):**
+  - Every container showed `MEM LIMIT = 7.459GiB` (no cgroup isolation):
+    - `namenode`: `372.9MiB / 7.459GiB` (`0.31%` CPU)
+    - `datanode1`: `328.3MiB / 7.459GiB` (`0.39%` CPU)
+    - `datanode2`: `272MiB / 7.459GiB` (`0.47%` CPU)
+    - `resourcemanager`: `451MiB / 7.459GiB` (`0.98%` CPU)
+    - `nodemanager`: `687.4MiB / 7.459GiB` (`0.80%` CPU)
+- **End-to-End Baseline Check:**
+  - `pytest`: `33 passed in 5.52s`
+  - HDFS: `/ecommerce/raw/clickstream.csv` (`172,894,881` B) and `/ecommerce/out/part-00000` (`32,507` B) verified.
+  - API (`/api/summary`): `source="live"`, `totalEvents=2000000`, `sessions=268132`, `conversionRate=28.95`, `cartAbandonmentRate=52.75`.
