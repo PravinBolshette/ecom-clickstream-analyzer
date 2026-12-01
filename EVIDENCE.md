@@ -618,3 +618,29 @@ Ensure that both analytical interfaces (the interactive Python Streamlit dashboa
     - Hourly traffic: `min=13,291`, `max=174,750`, `max/min ratio = 13.148` (> `1.5`)
     - Product views: `min=2,485`, `max=83,810` (Zipf power-law skew)
   - **Status:** **PASS**
+
+---
+
+## ⚙️ Phase 2: Extended Hadoop MapReduce Pipeline, Combiner & Parity
+
+### 1. Changes Implemented
+- **Root `mapper.py` & `reducer.py`:**
+  - Removed silent `hour = "00"` fallback and bare `except:`; added strict timestamp validation with Hadoop Streaming counters (`reporter:counter:Clickstream,malformed_lines,1` and `reporter:counter:Clickstream,bad_timestamp,1`).
+  - Kept all existing `<METRIC>\t<KEY>\t<VALUE>` keys (`FUNNEL`, `HOURLY`, `PROD_VIEW`, `PROD_PURCHASE`) and added `PROD_CART`, `PROD_REVENUE`, `PROD_META`, `PROD_DAY_PURCHASE`, `CAT_VIEW/CART/PURCHASE/REVENUE/IST_HOUR`, `DEVICE_VIEW/CART/PURCHASE`, `LOC_VIEW/CART/PURCHASE/IST_HOUR`, `LOC_CAT_VIEW/PURCHASE/REVENUE`, `HOURLY_PURCHASE`, `DAY_EVENTS`, `DAY_PURCHASE`.
+  - Updated `reducer.py` to aggregate both integer counts and decimal revenues cleanly so it works safely as both `-combiner` and `-reducer`.
+- **2-Job Session Chain + Bot Exclusion + Co-Purchase:**
+  - Job A (`session_mapper.py` + `session_reducer.py`): keys by `session_id`, emits one summary line per session (stages reached, event count, duration, `user_id`, `device`, `city`, revenue, last day, carted/purchased categories, basket products, and bot event deltas for velocity-flagged bot sessions `event_count >= 20` and `events_per_min > 12`).
+  - Job B (`session_agg_mapper.py` + `session_agg_reducer.py`): emits `SESSION_FUNNEL`, `SESSION_TOTAL`, `SESSION_QUALITY`, `SESSION_*_CARTED`/`ABANDONED`, `BOT_FILTER`, `BOT_ADJ_*`, and per-user RFM accumulators (`USER_SESSIONS`, `USER_ORDERS`, `USER_REVENUE`, `USER_LAST_DAY`).
+  - Co-purchase (`copurchase_mapper.py` + `reducer.py`): emits `PAIR\t<P1>|<P2>\t1`, `PAIR_ITEM`, and `PAIR_BASKETS` for non-bot cart/purchase sessions.
+- **Unused Code Archived:** Moved unused `src/`, `config/`, `database/`, `scripts/`, and legacy `tests/test_analytics.py` to `archive/` and added `pytest.ini` so `pytest` only covers active code.
+
+### 2. Verification Outputs
+- **Command:** `python -B -m pytest -v -p no:cacheprovider`
+  - **Result:** `27 passed in 6.45s` (LF line endings verified on all 7 cluster scripts, Python 3.5.3 AST compatibility verified, Hadoop counters verified, combiner equivalence verified, and full MapReduce vs. pandas groupby parity verified).
+- **Container Compilation (`namenode` Python 3.5.3):**
+  - `python3 -m py_compile` on all 7 cluster scripts exited with code `0`.
+- **10,000-Row Parity & Combiner Check:**
+  ```text
+  PARITY: {'job1_keys': 835, 'job2_keys': 973, 'job3_keys': 277, 'map_output_lines': 80650, 'combined_output_lines': 835}
+  ```
+  - **Status:** **PASS**

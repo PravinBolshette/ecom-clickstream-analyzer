@@ -1,152 +1,127 @@
 """
 test_mapreduce.py
 ─────────────────
-Unit tests for MapReduce mapper and reducer scripts.
-Tests run the scripts locally via subprocess (simulates Hadoop Streaming).
-
-Run:
-    python -m pytest tests/test_mapreduce.py -v
+Unit & parity tests for the root Hadoop Streaming scripts actually used on the cluster:
+- mapper.py, reducer.py
+- session_mapper.py, session_reducer.py, session_agg_mapper.py, session_agg_reducer.py
+- copurchase_mapper.py
 """
 
-import sys
+import ast
 import os
 import subprocess
+import sys
+
 import pytest
 
-MAPPER_ACTION   = "src/mapreduce/mapper_action_count.py"
-REDUCER_ACTION  = "src/mapreduce/reducer_action_count.py"
-MAPPER_PRODUCT  = "src/mapreduce/mapper_product_views.py"
-REDUCER_PRODUCT = "src/mapreduce/reducer_product_views.py"
+ROOT_DIR = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, ROOT_DIR)
 
-# Sample input CSV rows (no header, or with header first)
-SAMPLE_CSV_LINES = """user_id,session_id,timestamp,ip_address,device,browser,action,product_id,category,search_query,city,page_url,referrer_url
-1,sess-001,2024-01-01 10:00:00,1.2.3.4,Mobile,Chrome,login,,,,Mumbai,/login,google.com
-1,sess-001,2024-01-01 10:01:00,1.2.3.4,Mobile,Chrome,search,,Electronics,wireless headphones,Mumbai,/search,
-1,sess-001,2024-01-01 10:02:00,1.2.3.4,Mobile,Chrome,product_view,2,Electronics,,Mumbai,/product/2,
-1,sess-001,2024-01-01 10:03:00,1.2.3.4,Mobile,Chrome,add_to_cart,2,Electronics,,Mumbai,/cart,
-1,sess-001,2024-01-01 10:04:00,1.2.3.4,Mobile,Chrome,product_view,5,Electronics,,Mumbai,/product/5,
-2,sess-002,2024-01-01 11:00:00,5.6.7.8,Desktop,Firefox,login,,,,Delhi,/login,
-2,sess-002,2024-01-01 11:01:00,5.6.7.8,Desktop,Firefox,product_view,2,Electronics,,Delhi,/product/2,
-2,sess-002,2024-01-01 11:02:00,5.6.7.8,Desktop,Firefox,purchase,2,Electronics,,Delhi,/checkout,
-2,sess-002,2024-01-01 11:03:00,5.6.7.8,Desktop,Firefox,logout,,,,Delhi,/logout,"""
+import generate_data
+import parity_check
+
+CLUSTER_SCRIPTS = [
+    "mapper.py",
+    "reducer.py",
+    "session_mapper.py",
+    "session_reducer.py",
+    "session_agg_mapper.py",
+    "session_agg_reducer.py",
+    "copurchase_mapper.py",
+]
 
 
-def run_script(script: str, stdin_data: str) -> str:
-    """Run a Python script with stdin_data and return stdout."""
-    result = subprocess.run(
-        [sys.executable, script],
+def _run(script_name, stdin_data):
+    res = subprocess.run(
+        [sys.executable, os.path.join(ROOT_DIR, script_name)],
         input=stdin_data,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
-    assert result.returncode == 0, f"Script failed:\n{result.stderr}"
-    return result.stdout.strip()
+    assert res.returncode == 0, f"{script_name} failed:\n{res.stderr}"
+    return res.stdout, res.stderr
 
 
-class TestActionCountMapper:
-    def test_emits_tab_separated_pairs(self):
-        output = run_script(MAPPER_ACTION, SAMPLE_CSV_LINES)
-        for line in output.split("\n"):
-            assert "\t" in line, f"No tab in line: {line}"
+class TestPython35AndLineEndings:
+    @pytest.mark.parametrize("script", CLUSTER_SCRIPTS)
+    def test_lf_line_endings(self, script):
+        path = os.path.join(ROOT_DIR, script)
+        with open(path, "rb") as f:
+            raw = f.read()
+        assert b"\r\n" not in raw, f"{script} contains CRLF line endings"
 
-    def test_emits_correct_actions(self):
-        output = run_script(MAPPER_ACTION, SAMPLE_CSV_LINES)
-        actions = [line.split("\t")[0] for line in output.split("\n") if line]
-        expected = ["login", "search", "product_view", "add_to_cart",
-                    "product_view", "login", "product_view", "purchase", "logout"]
-        assert actions == expected
-
-    def test_values_are_all_one(self):
-        output = run_script(MAPPER_ACTION, SAMPLE_CSV_LINES)
-        for line in output.split("\n"):
-            if line:
-                parts = line.split("\t")
-                assert parts[1] == "1", f"Expected value '1', got '{parts[1]}'"
-
-    def test_skips_header(self):
-        # If header is included in output that would be wrong
-        output = run_script(MAPPER_ACTION, SAMPLE_CSV_LINES)
-        actions = [line.split("\t")[0] for line in output.split("\n") if line]
-        assert "user_id" not in actions
-
-    def test_handles_empty_input(self):
-        output = run_script(MAPPER_ACTION, "")
-        assert output == ""
+    @pytest.mark.parametrize("script", CLUSTER_SCRIPTS)
+    def test_python35_compatibility_ast(self, script):
+        path = os.path.join(ROOT_DIR, script)
+        with open(path, "r", encoding="utf-8") as f:
+            src = f.read()
+        tree = ast.parse(src, filename=script)
+        for node in ast.walk(tree):
+            assert not isinstance(node, ast.JoinedStr), f"f-string found in {script}"
+            assert not isinstance(node, ast.NamedExpr), f"walrus operator found in {script}"
+            assert not isinstance(node, ast.AnnAssign), f"variable annotation found in {script}"
+            if isinstance(node, ast.FunctionDef):
+                assert node.returns is None, f"return annotation in {script}"
+                for arg in node.args.args:
+                    assert arg.annotation is None, f"arg annotation in {script}"
 
 
-class TestActionCountReducer:
-    def _sorted_mapper_output(self) -> str:
-        """Get mapper output, sort it (as Hadoop would), return as string."""
-        raw = run_script(MAPPER_ACTION, SAMPLE_CSV_LINES)
-        lines = sorted(raw.split("\n"))
-        return "\n".join(lines)
+class TestMapperCountersAndCombiner:
+    def test_hadoop_counters_no_silent_hour_fallback(self):
+        bad_csv = "\n".join([
+            "event_id,user_id,session_id,timestamp,action,product_id,category,price,device,location",
+            "E1,U1,S1,not-a-timestamp,VIEW,P1001,Electronics,199.99,Mobile,Mumbai",
+            "E2,U1,S1,2026-11-23T99:00:00Z,VIEW,P1001,Electronics,199.99,Mobile,Mumbai",
+            "bad,row,too,short",
+            "E3,U1,S1,2026-11-23T10:15:00Z,VIEW,P1001,Electronics,notprice,Mobile,Mumbai",
+            "E4,U1,S1,2026-11-23T10:15:00Z,PURCHASE,P1001,Electronics,199.99,Desktop,Delhi",
+        ]) + "\n"
+        out, err = _run("mapper.py", bad_csv)
+        assert err.count("reporter:counter:Clickstream,bad_timestamp,1") == 2
+        assert err.count("reporter:counter:Clickstream,malformed_lines,1") == 2
+        # Only E4 (hour 10 UTC) should appear; hour 00 must NOT appear via silent fallback
+        lines = [l for l in out.splitlines() if l.strip()]
+        assert all(not l.startswith("HOURLY\t00\t") for l in lines)
+        assert "HOURLY\t10\t1" in lines
+        assert "PROD_REVENUE\tP1001\t199.99" in lines
 
-    def test_reduces_to_unique_keys(self):
-        sorted_input = self._sorted_mapper_output()
-        output = run_script(REDUCER_ACTION, sorted_input)
-        keys = [line.split("\t")[0] for line in output.split("\n") if line]
-        assert len(keys) == len(set(keys)), "Duplicate keys in reducer output"
+    def test_combiner_matches_direct_reducer(self, tmp_path):
+        csv_path = str(tmp_path / "comb.csv")
+        manifest_path = str(tmp_path / "m.json")
+        generate_data.generate_clickstream_dataset(2500, csv_path, seed=7, manifest_file=manifest_path)
 
-    def test_correct_counts(self):
-        sorted_input = self._sorted_mapper_output()
-        output = run_script(REDUCER_ACTION, sorted_input)
-        result = {}
-        for line in output.split("\n"):
-            if line:
-                k, v = line.split("\t")
-                result[k] = int(v)
-
-        # From our sample: product_view appears 3 times
-        assert result.get("product_view") == 3
-        # login appears 2 times
-        assert result.get("login") == 2
-        # purchase appears 1 time
-        assert result.get("purchase") == 1
-
-    def test_output_values_are_integers(self):
-        sorted_input = self._sorted_mapper_output()
-        output = run_script(REDUCER_ACTION, sorted_input)
-        for line in output.split("\n"):
-            if line:
-                parts = line.split("\t")
-                assert parts[1].isdigit(), f"Non-integer value: {parts[1]}"
+        res_with_comb = parity_check.run_mapreduce_pipeline(csv_path, use_combiner=True)
+        res_no_comb = parity_check.run_mapreduce_pipeline(csv_path, use_combiner=False)
+        assert res_with_comb["job1"] == res_no_comb["job1"]
+        assert res_with_comb["combined_output_lines"] < res_with_comb["map_output_lines"]
 
 
-class TestProductViewMapper:
-    def test_only_emits_for_product_view(self):
-        output = run_script(MAPPER_PRODUCT, SAMPLE_CSV_LINES)
-        lines = [l for l in output.split("\n") if l]
-        # From sample: 3 product_view events all have product_ids
-        assert len(lines) == 3
-
-    def test_key_contains_product_and_category(self):
-        output = run_script(MAPPER_PRODUCT, SAMPLE_CSV_LINES)
-        for line in output.split("\n"):
-            if line:
-                key = line.split("\t")[0]
-                assert "|" in key, f"Key missing category separator: {key}"
-
-
-class TestProductViewReducer:
-    def test_sums_product_views(self):
-        # Create mapper output with duplicate product
-        mapper_output = "2|Electronics\t1\n2|Electronics\t1\n5|Electronics\t1"
-        output = run_script(REDUCER_PRODUCT, mapper_output)
-        lines = [l for l in output.split("\n") if l]
-
-        # Product 2 should have count 2
-        product2_line = [l for l in lines if l.startswith("2\t")]
-        assert len(product2_line) == 1
-        assert product2_line[0].split("\t")[2] == "2"
-
-    def test_sorted_descending_by_count(self):
-        mapper_output = (
-            "5|Electronics\t1\n"
-            "2|Electronics\t1\n2|Electronics\t1\n2|Electronics\t1\n"
-            "10|Clothing\t1\n10|Clothing\t1\n"
+class TestSessionFunnelBotsAndParity:
+    def test_full_pandas_parity_and_bot_exclusion(self, tmp_path):
+        csv_path = str(tmp_path / "parity.csv")
+        manifest_path = str(tmp_path / "manifest.json")
+        manifest = generate_data.generate_clickstream_dataset(
+            num_rows=6000,
+            output_file=csv_path,
+            seed=99,
+            manifest_file=manifest_path,
         )
-        # Sort as Hadoop would
-        sorted_input = "\n".join(sorted(mapper_output.strip().split("\n")))
-        output = run_script(REDUCER_PRODUCT, sorted_input)
-        counts = [int(line.split("\t")[2]) for line in output.split("\n") if line]
-        assert counts == sorted(counts, reverse=True)
+        summary = parity_check.verify_parity(csv_path)
+        assert summary["job1_keys"] > 50
+        assert summary["job2_keys"] > 20
+        assert summary["job3_keys"] > 0
+
+        mr = parity_check.run_mapreduce_pipeline(csv_path, use_combiner=True)
+        j2 = mr["job2"]
+        bots_excluded = j2.get(("BOT_FILTER", "SESSIONS_EXCLUDED"), 0)
+        valid_sessions = j2.get(("SESSION_TOTAL", "VALID"), 0)
+        assert bots_excluded == manifest["sessions"]["bot"]
+        assert valid_sessions == manifest["sessions"]["normal"]
+
+        # Session funnel monotonicity & definition checks
+        s_search = j2[("SESSION_FUNNEL", "SEARCH")]
+        s_view = j2[("SESSION_FUNNEL", "VIEW")]
+        s_cart = j2[("SESSION_FUNNEL", "ADD_TO_CART")]
+        s_buy = j2[("SESSION_FUNNEL", "PURCHASE")]
+        assert valid_sessions >= s_search >= s_view >= s_cart >= s_buy > 0

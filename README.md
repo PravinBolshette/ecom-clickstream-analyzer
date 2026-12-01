@@ -350,8 +350,15 @@ Cloud_Computing_CP/
 ├── clickstream.csv           # Generated raw dataset (100,000+ to 2,000,000 rows)
 ├── generate_data.py          # Synthetic dataset generator script
 ├── docker-compose.yml        # Multi-node Hadoop 3.x cluster compose definition
-├── mapper.py                 # Hadoop Streaming Mapper script
-├── reducer.py                # Hadoop Streaming Reducer script
+├── mapper.py                 # Hadoop Streaming Mapper script (event-level metrics)
+├── reducer.py                # Hadoop Streaming Combiner & Reducer (int counts & float revenue)
+├── session_mapper.py         # Session Job A Mapper (keys by session_id)
+├── session_reducer.py        # Session Job A Reducer (session metrics + bot detection)
+├── session_agg_mapper.py     # Session Job B Mapper (SESSION_FUNNEL, BOT_FILTER, RFM)
+├── session_agg_reducer.py    # Session Job B Reducer (sums metrics, max USER_LAST_DAY)
+├── copurchase_mapper.py      # Co-purchase Mapper (PAIR product pairs)
+├── parity_check.py           # MapReduce vs. pandas groupby exact parity verifier
+├── archive/                  # Legacy unused scaffolds (src/, config/, database/, scripts/)
 ├── app.py                    # Streamlit + Plotly interactive dashboard (port 8501)
 ├── requirements.txt          # Python dependencies
 ├── EVIDENCE.md               # Complete verification log & oral defense cheatsheet
