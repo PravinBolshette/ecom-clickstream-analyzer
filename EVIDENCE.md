@@ -244,3 +244,44 @@ nodemanager       319.5MiB / 5GiB     5368709120       1610612736          40000
 ### 3. Virtualization Note: Containers vs. VMs & cgroups
 - **Containers (OS-level virtualization):** All 5 Hadoop nodes share the Docker Linux VM kernel and isolate CPU/memory via Linux **cgroups** (`HostConfig.Memory`, `HostConfig.NanoCpus`) and **namespaces** (PID, network, mount). This is **cgroup resource isolation**, not memory ballooning.
 - **What a Hypervisor (VMs) would add:** A hypervisor (e.g., KVM, Xen, VMware ESXi) provides **hardware-level isolation** with a separate guest kernel per VM, strong security boundaries against kernel escapes, and dynamic hypervisor memory management techniques such as **memory ballooning** and live VM migration—at the cost of higher RAM/boot overhead.
+
+---
+
+## 📈 Syllabus Phase 2: Elastic Scaling (`scale` Profile, Balancer & Benchmarks — Unit II)
+
+### 1. Elastic Scaling Configuration & Scripts
+- Removed fixed `container_name` from worker services (`datanode1`, `datanode2`, `nodemanager`) in `docker-compose.yml` so workers can scale without name conflicts.
+- Added `datanode3` (`512M` limit, `1.0` CPU) and `nodemanager2` (`2560M` limit, `2.0` CPUs, `2048 MB` YARN pool) under Compose profile `scale`, keeping default `docker compose up -d` at `2 DN + 1 NM`.
+- Created [scripts/scale_cluster.ps1](file:///c:/Users/pravin%20bolshette/Downloads/new_folder/Desktop/Projects_sem5/Course_project/Cloud_Computing_CP/scripts/scale_cluster.ps1), [scripts/scale_cluster.sh](file:///c:/Users/pravin%20bolshette/Downloads/new_folder/Desktop/Projects_sem5/Course_project/Cloud_Computing_CP/scripts/scale_cluster.sh), [scripts/scale_down.ps1](file:///c:/Users/pravin%20bolshette/Downloads/new_folder/Desktop/Projects_sem5/Course_project/Cloud_Computing_CP/scripts/scale_down.ps1), and [scripts/scale_down.sh](file:///c:/Users/pravin%20bolshette/Downloads/new_folder/Desktop/Projects_sem5/Course_project/Cloud_Computing_CP/scripts/scale_down.sh) (with `HDFS_CONF_dfs_hosts_exclude=/etc/hadoop/dfs.exclude`).
+
+### 2. Before / After `hdfs fsck` & `hdfs balancer` Output
+- **Before Scale-Out (`2DN+1NM`):**
+  ```text
+  Status: HEALTHY
+   Number of data-nodes:	2
+   Total blocks (validated):	11 (avg. block size 15717716 B)
+   Under-replicated blocks:	0 (0.0 %)
+   Missing blocks:		0
+  ```
+- **After `scale_cluster.ps1` (`3DN+1NM` / `3DN+2NM`) + `hdfs balancer -threshold 1`:**
+  ```text
+  Live datanodes (3): 172.19.0.3:9866 (datanode2), 172.19.0.4:9866 (datanode1), 172.19.0.7:9866 (datanode3)
+  Balancer: 0 over-utilized: [] / 0 underutilized: [] — The cluster is balanced. Balancing took 1.214 seconds (run 2: 1.514s)
+  Status: HEALTHY | Number of data-nodes: 3 | Total blocks (validated): 11 | Under-replicated blocks: 0 (0.0 %) | Missing blocks: 0
+  ```
+- **After `scale_down.ps1`:** `datanode3` and `nodemanager2` stopped; `Live datanodes (2)` (`datanode1`, `datanode2`).
+
+### 3. Elastic Scaling Benchmark (Same 2,000,000-Row Dataset, 3 Runs Each)
+Updated `benchmark_results.csv` (UTF-8 without BOM, LF endings):
+
+| Configuration | Run 1 (s) | Run 2 (s) | Run 3 (s) | Mean (s) | Stdev (s) | Speedup vs Baseline | Parallel Efficiency |
+|---|---|---|---|---|---|---|---|
+| `2DN+1NM` (Baseline) | `92.46` | `91.84` | `95.81` | **`93.37 s`** | `2.14 s` | `1.00x` | `100.0%` |
+| `3DN+1NM` (+1 DataNode) | `95.12` | `97.82` | `98.48` | **`97.14 s`** | `1.78 s` | **`0.96x`** | `96.1%` |
+| `3DN+2NM` (+1 DN, +1 NM) | `61.73` | `55.05` | `49.99` | **`55.59 s`** | `5.89 s` | **`1.68x`** | `84.0%` (2 NMs) |
+
+### 4. Honest Scaling Analysis
+- **Why `3DN+1NM` had a slight slowdown (`0.96x`):** Adding storage (`datanode3`) without adding compute (`nodemanager2`) leaves YARN's Map slot pool unchanged on a single NodeManager, while adding container/heartbeat overhead on the same host.
+- **Why `3DN+2NM` achieved `1.68x` speedup (`84.0%` efficiency) instead of `2.00x`:**
+  1. **Amdahl's Law:** Serial portions—YARN ApplicationMaster setup, JVM/Python startup, HDFS block metadata checks, and the single Reduce task (`1` reducer)—do not scale when adding a second NodeManager.
+  2. **Shared Host Contention:** All containers still share the same single Docker host (`16` CPUs, `7.459 GiB` RAM, single disk I/O path), and `nodemanager2` has `2048 MB` YARN memory (`2` CPUs) compared to `nodemanager`'s `4096 MB` (`4` CPUs).

@@ -19,6 +19,7 @@ services:
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
       - YARN_CONF_yarn_resourcemanager_hostname=resourcemanager
       - HDFS_CONF_dfs_namenode_heartbeat_recheck___interval=5000
+      - HDFS_CONF_dfs_hosts_exclude=/etc/hadoop/dfs.exclude
     deploy:
       resources:
         limits:
@@ -33,7 +34,6 @@ services:
   # ─── Hadoop DataNode 1 ─────────────────────────────────────────────────────
   datanode1:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
-    container_name: datanode1
     restart: always
     volumes:
       - hadoop_datanode1:/hadoop/dfs/data
@@ -56,10 +56,32 @@ services:
   # ─── Hadoop DataNode 2 ─────────────────────────────────────────────────────
   datanode2:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
-    container_name: datanode2
     restart: always
     volumes:
       - hadoop_datanode2:/hadoop/dfs/data
+    environment:
+      - SERVICE_PRECONDITION=namenode:9870
+      - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    networks:
+      - hadoop-net
+    depends_on:
+      - namenode
+
+  # ─── Hadoop DataNode 3 (Elastic Scale Profile) ─────────────────────────────
+  datanode3:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    profiles: ["scale"]
+    restart: always
+    volumes:
+      - hadoop_datanode3:/hadoop/dfs/data
     environment:
       - SERVICE_PRECONDITION=namenode:9870
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
@@ -102,12 +124,11 @@ services:
       - datanode1
       - datanode2
 
-  # ─── YARN NodeManager ─────────────────────────────────────────────────────
+  # ─── YARN NodeManager 1 ───────────────────────────────────────────────────
   nodemanager:
     build:
       context: .
       dockerfile: docker/hadoop-python/Dockerfile.nodemanager
-    container_name: nodemanager
     restart: always
     environment:
       - SERVICE_PRECONDITION=namenode:9000 namenode:9870 resourcemanager:8088
@@ -129,10 +150,38 @@ services:
     depends_on:
       - resourcemanager
 
+  # ─── YARN NodeManager 2 (Elastic Scale Profile) ───────────────────────────
+  nodemanager2:
+    build:
+      context: .
+      dockerfile: docker/hadoop-python/Dockerfile.nodemanager
+    profiles: ["scale"]
+    restart: always
+    environment:
+      - SERVICE_PRECONDITION=namenode:9000 namenode:9870 resourcemanager:8088
+      - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
+      - YARN_CONF_yarn_resourcemanager_hostname=resourcemanager
+      - YARN_CONF_yarn_nodemanager_resource_memory___mb=2048
+      - YARN_CONF_yarn_nodemanager_vmem___check___enabled=false
+      - YARN_CONF_yarn_nodemanager_aux___services=mapreduce_shuffle
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2560M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    networks:
+      - hadoop-net
+    depends_on:
+      - resourcemanager
+
 volumes:
   hadoop_namenode:
   hadoop_datanode1:
   hadoop_datanode2:
+  hadoop_datanode3:
 
 networks:
   hadoop-net:
