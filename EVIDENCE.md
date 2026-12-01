@@ -590,3 +590,31 @@ Ensure that both analytical interfaces (the interactive Python Streamlit dashboa
   resourcemanager   bde2020/hadoop-resourcemanager:2.0.0-hadoop3.2.1-java8   "/entrypoint.sh /run…"   resourcemanager   8 weeks ago   Up About a minute (healthy)   0.0.0.0:8088->8088/tcp
   ```
   - **Status:** **PASS** (All 5 Hadoop/YARN containers Up and healthy).
+
+---
+
+## 🧬 Phase 1: Reproducible Realistic Data Generator (`generate_data.py`)
+
+### 1. Key Fixes Implemented
+- Added `--rows`, `--seed` (default `42`), `--output`, `--manifest`, and wrote `clickstream_manifest.json` containing `rows`, `sha256`, `seed`, `date_range`, and session counts.
+- Replaced uniform random selection with Zipf/power-law product popularity (`P1001`–`P1050`), fixed product-to-category and price-band assignments, IST diurnal curve (lunch bump + evening peak + weekend uplift, stored in UTC over 7 days `2026-11-23` to `2026-11-29`), and segment-specific conversion rates (Mobile ~60% traffic with lower conversion than Desktop; Electronics high price/low conversion; Books low price/high conversion; city category affinities).
+- Enforced ordered per-session funnels (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`, 3–15 events for normal sessions) where every `ADD_TO_CART` and `PURCHASE` references a product viewed earlier in the same session, plus ~3% high-velocity bot-like sessions.
+
+### 2. Verification Outputs
+- **Command:** `python -B -m pytest tests/test_generator.py -v -p no:cacheprovider`
+  - **Result:** `10 passed in 0.84s` (Exit Code `0`).
+- **Command:** `python generate_data.py --rows 2000000 --seed 42`
+  - **Output:**
+    ```text
+    Successfully generated 2,000,000 rows -> 'clickstream.csv' (sha256=8d1626913189).
+    ```
+  - **Manifest (`clickstream_manifest.json`):**
+    - `rows`: `2,000,000` (`172,894,881` bytes / `164.89 MB`)
+    - `sha256`: `8d16269131890b20c25d0010d0dee170e1b50dd5902af64197d0dfbe1d73a970`
+    - `date_range`: `2026-11-23T00:00:00Z` to `2026-11-29T23:35:37Z` (`7` days)
+    - `sessions`: `268,132` normal + `8,436` bot (`276,568` total)
+  - **Observed Distribution Check:**
+    - Funnel: `SEARCH: 982,025`, `VIEW: 708,062`, `ADD_TO_CART: 221,132`, `PURCHASE: 88,781` (strictly monotonic)
+    - Hourly traffic: `min=13,291`, `max=174,750`, `max/min ratio = 13.148` (> `1.5`)
+    - Product views: `min=2,485`, `max=83,810` (Zipf power-law skew)
+  - **Status:** **PASS**

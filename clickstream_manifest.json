@@ -1,0 +1,16 @@
+{
+  "output_file": "clickstream.csv",
+  "rows": 2000000,
+  "seed": 42,
+  "sha256": "8d16269131890b20c25d0010d0dee170e1b50dd5902af64197d0dfbe1d73a970",
+  "date_range": {
+    "start_utc": "2026-11-23T00:00:00Z",
+    "end_utc": "2026-11-29T23:35:37Z",
+    "days": 7
+  },
+  "sessions": {
+    "normal": 268132,
+    "bot": 8436,
+    "total": 276568
+  }
+}

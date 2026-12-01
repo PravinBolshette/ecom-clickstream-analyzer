@@ -14,24 +14,25 @@ Run `generate_data.py` to generate 100,000+ realistic e-commerce clickstream log
 
 ### Command
 ```bash
-python generate_data.py
+python generate_data.py --rows 2000000 --seed 42
 ```
+Produces `clickstream.csv` and `clickstream_manifest.json` (recording row count, SHA-256 checksum, seed, and UTC date range).
 
 ### Dataset Schema (`clickstream.csv`)
 | Column | Type | Example | Description |
 |---|---|---|---|
 | `event_id` | String | `E100001` | Unique event ID |
-| `user_id` | String | `U142` | User ID (U101 to U5000) |
-| `session_id` | String | `S1205` | Session ID (S1001 to S20000) |
-| `timestamp` | ISO String | `2026-08-16T14:30:00Z` | Event timestamp (24-hour spread) |
-| `action` | Enum | `SEARCH`, `VIEW`, `ADD_TO_CART`, `PURCHASE` | Weighted funnel action |
-| `product_id` | String | `P1024` | Product ID (P1001 to P1050) |
-| `category` | String | `Electronics`, `Fashion`, `Home`, `Sports`, `Books` | Product Category |
-| `price` | Float | `299.99` | Product price |
-| `device` | Enum | `Mobile`, `Desktop`, `Tablet` | User device |
+| `user_id` | String | `U10001` | User ID (`U10001`–`U60000`, scaled by row count) |
+| `session_id` | String | `S1001` | Session ID (`S1001` onward; 3–15 events per normal session) |
+| `timestamp` | ISO String | `2026-11-23T14:30:00Z` | UTC timestamp spanning 7 days (`2026-11-23T00:00:00Z` to `2026-11-29T23:59:59Z`), driven by an IST diurnal curve |
+| `action` | Enum | `SEARCH`, `VIEW`, `ADD_TO_CART`, `PURCHASE` | Ordered session funnel action |
+| `product_id` | String | `P1024` | Product ID (`P1001` to `P1050`, Zipf popularity) |
+| `category` | String | `Electronics`, `Fashion`, `Home`, `Sports`, `Books` | Fixed product category |
+| `price` | Float | `299.99` | Fixed product price |
+| `device` | Enum | `Mobile`, `Desktop`, `Tablet` | User device (~60% Mobile) |
 | `location` | Enum | `Pune`, `Mumbai`, `Delhi`, `Bangalore`, `Hyderabad` | User location |
 
-> 💡 **Session Funnel Logic Enforced**: A session with a `PURCHASE` action is strictly guaranteed to have previous `VIEW` or `ADD_TO_CART` actions in the same session.
+> 💡 **Session Funnel Logic Enforced**: Normal sessions contain 3–15 ordered events (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`), where every cart addition and purchase references a product viewed earlier in the same session. Approximately 3% of sessions simulate high-velocity bot scraping.
 
 ---
 
