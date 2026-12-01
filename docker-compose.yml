@@ -180,6 +180,31 @@ services:
     depends_on:
       - resourcemanager
 
+  # ─── Curated SQL Tier: PostgreSQL (Private Data Tier Only, No Host Port) ─
+  postgres:
+    image: postgres:15-alpine
+    restart: always
+    env_file:
+      - .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    networks:
+      private-data-tier:
+        ipv4_address: 172.28.2.30
+
   # ─── Dashboard & REST API Bastion / App Tier (Public + Private) ────────────
   dashboard-api:
     build:
@@ -211,13 +236,17 @@ services:
       private-data-tier:
         ipv4_address: 172.28.2.40
     depends_on:
-      - namenode
+      namenode:
+        condition: service_started
+      postgres:
+        condition: service_healthy
 
 volumes:
   hadoop_namenode:
   hadoop_datanode1:
   hadoop_datanode2:
   hadoop_datanode3:
+  postgres_data:
 
 networks:
   public-tier:

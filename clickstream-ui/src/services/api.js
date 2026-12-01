@@ -107,3 +107,11 @@ export async function fetchSla() {
 export async function fetchCostEstimate() {
   return fetchJson('/api/cost-estimate');
 }
+
+export async function fetchPipeline() {
+  return fetchJson('/api/pipeline');
+}
+
+export async function fetchHistory() {
+  return fetchJson('/api/history');
+}

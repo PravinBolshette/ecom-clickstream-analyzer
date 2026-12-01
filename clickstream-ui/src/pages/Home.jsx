@@ -9,6 +9,7 @@ import RecommendationsTab from './tabs/RecommendationsTab.jsx';
 import CategoriesTab from './tabs/CategoriesTab.jsx';
 import BehaviorTab from './tabs/BehaviorTab.jsx';
 import ClusterTab from './tabs/ClusterTab.jsx';
+import PipelineTab from './tabs/PipelineTab.jsx';
 import { fetchSummary } from '../services/api.js';
 
 const ALL_TABS = [
@@ -18,7 +19,8 @@ const ALL_TABS = [
   { id: 'tab-link-timeloc', path: '/home/time-location', label: 'Time & Location', ariaControls: 'tab-time-location' },
   { id: 'tab-link-recs', path: '/home/recommendations', label: 'Recommendations', ariaControls: 'tab-recommendations' },
   { id: 'tab-link-categories', path: '/home/categories', label: 'Categories', ariaControls: 'tab-categories' },
-  { id: 'tab-link-cluster', path: '/home/cluster', label: 'Cluster', ariaControls: 'tab-cluster', adminOnly: true }
+  { id: 'tab-link-cluster', path: '/home/cluster', label: 'Cluster', ariaControls: 'tab-cluster', adminOnly: true },
+  { id: 'tab-link-pipeline', path: '/home/pipeline', label: 'Pipeline & History', ariaControls: 'tab-how-it-works', adminOnly: true }
 ];
 
 export default function Home() {
@@ -148,10 +150,11 @@ export default function Home() {
           <Route path="behavior" element={<BehaviorTab />} />
           <Route path="products" element={<Navigate to="../product-intelligence" replace />} />
           <Route path="cluster" element={isAdmin ? <ClusterTab /> : <Navigate to="../overview" replace />} />
+          <Route path="pipeline" element={isAdmin ? <PipelineTab /> : <Navigate to="../overview" replace />} />
 
           <Route path="funnel" element={<Navigate to="overview" replace />} />
           <Route path="traffic" element={<Navigate to="overview" replace />} />
-          <Route path="how-it-works" element={<Navigate to="cluster" replace />} />
+          <Route path="how-it-works" element={<Navigate to={isAdmin ? 'pipeline' : 'overview'} replace />} />
           <Route path="*" element={<Navigate to="overview" replace />} />
         </Routes>
       </main>

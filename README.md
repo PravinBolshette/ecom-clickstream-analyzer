@@ -1,6 +1,25 @@
 # E-Commerce Clickstream Log Analyzer with Multi-Node Hadoop & Streamlit Dashboard
 
-A end-to-end Big Data & Cloud Computing pipeline that generates synthetic e-commerce clickstream logs, stores them in a multi-node **Apache Hadoop HDFS** cluster, processes aggregations using **Python MapReduce Streaming**, visualizes business metrics on an interactive **Streamlit + Plotly** dashboard, and deploys to **AWS EC2**.
+A end-to-end Big Data & Cloud Computing pipeline that generates synthetic e-commerce clickstream logs, stores them in a multi-node **Apache Hadoop HDFS** cluster, processes aggregations using **Python MapReduce Streaming**, persists curated SQL history to **PostgreSQL (Private/PaaS Hybrid Tier)**, visualizes business metrics on **Streamlit** and **React 19 + Express**, and models cloud deployments across AWS, GCP, and Azure.
+
+---
+
+## ☁️ Cloud Computing Architecture & Service Models (Units I–VI)
+
+### 1. IaaS vs. PaaS vs. SaaS Mapping in This Project
+| Cloud Layer | Service Model | Component in `Cloud_Computing_CP` | Responsibility & Boundary |
+|---|---|---|---|
+| **Infrastructure (IaaS)** | Virtualized / Containerized Compute & Storage | Docker Compose HDFS (`namenode`, `datanode1..3`), YARN (`resourcemanager`, `nodemanager1..2`), cgroup CPU/RAM limits, Dual-CIDR VPC (`public-tier` + `private-data-tier`) | Admin manages nodes, OS/runtime packages, cgroups, block replication, and firewall rules. |
+| **Platform (PaaS / DBaaS)** | Managed Execution & Structured SQL Tier | YARN MapReduce framework + `postgres` curated warehouse (`database/schema.sql`) supporting managed cloud PostgreSQL (Neon / Supabase via `DATABASE_URL` + `?sslmode=require`) | Provider/Platform manages runtime scheduling, SQL persistence, replication, and managed TLS backups. |
+| **Software (SaaS)** | Role-Scoped Business Analytics Portal | Express JWT Gateway (`:4000`) + React 19 UI (Analyst BI Tabs + Admin Governance/SLA/Cost/Pipeline Tabs) & Streamlit UI | End users consume business insights in a browser via RBAC (`admin` vs `analyst`) with zero cluster access. |
+
+### 2. Cluster Computing vs. Distributed Computing & Deployment Models
+- **Cluster Computing:** Tightly coupled homogeneous Hadoop containers (`datanode1..3`, `nodemanager1..2`) running inside one local Docker host on `private-data-tier` (`172.28.2.0/24`) coordinated by centralized masters (`namenode`, `resourcemanager`).
+- **Distributed Computing:** HDFS splits `clickstream.csv` into `16 MB` replicated blocks across independent DataNode storage volumes (`hadoop_datanode1..3`), while MapReduce distributes Map/Reduce tasks across DataNodes with data locality and tolerates node failure without losing blocks.
+- **Deployment Topologies:**
+  - **Private Cloud (Default):** Self-hosted containerized Hadoop + PostgreSQL on `private-data-tier` (`internal: true`), shielded behind `dashboard-api`.
+  - **Hybrid Cloud (Supported Today):** Private Hadoop batch compute (`HDFS + YARN`) pushes curated SQL summaries (`scripts/load_to_postgres.py`, ~`173K` rows) into an external managed PaaS database (e.g., Neon/Supabase `?sslmode=require`) served via the React portal.
+  - **Public Cloud Model:** Modeled in `config/pricing.json` and `/api/cost-estimate` for AWS EC2 (`t3.large`), GCP (`e2-standard-2`), and Azure (`Standard_B2ms`).
 
 ---
 

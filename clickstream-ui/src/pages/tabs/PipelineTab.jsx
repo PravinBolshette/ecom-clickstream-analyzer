@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { fetchPipeline, fetchHistory } from '../../services/api.js';
+import LoadingSkeleton from '../../components/LoadingSkeleton.jsx';
 
 const PIPELINE_NODES = [
   {
@@ -8,112 +10,164 @@ const PIPELINE_NODES = [
     tag: 'Synthetic Ingestion',
     concept: 'Big Data Ingestion & Workload Synthesis',
     details:
-      'Generates 2,000,000 synthetic clickstream events (170.2 MB) with realistic session funnel constraints. Guarantees that every Purchase has prior View and Cart actions in the same user session.',
+      'Generates 2,000,000 synthetic clickstream events across 7 UTC days with Zipf product popularity, IST diurnal traffic curves, and strict Search -> View -> Cart -> Purchase session causality.',
     cloudConcept:
-      'Simulates high-velocity enterprise clickstream workloads before loading into distributed storage.',
+      'Simulates high-velocity enterprise clickstream workloads before loading into distributed storage.'
   },
   {
     id: 'hdfs',
-    name: 'HDFS Cluster',
-    subtitle: 'namenode + 2 datanodes',
+    name: 'HDFS Data Lake',
+    subtitle: 'namenode + datanodes',
     tag: 'Replication: 2',
-    concept: 'Distributed Storage & Block Replication',
+    concept: 'Distributed Storage & Block Replication (Private IaaS)',
     details:
-      'NameNode splits clickstream.csv into 11 discrete 16MB blocks (dfs.blocksize=16777216) and distributes each block to both datanode1 and datanode2 with replication factor 2.',
+      'NameNode splits clickstream.csv into discrete 16 MB blocks (dfs.blocksize=16777216) and replicates blocks across datanode1 and datanode2 on private-data-tier (172.28.2.0/24).',
     cloudConcept:
-      'Eliminates single point of failure (SPOF) for data. If any DataNode crashes, all 11 blocks remain 100% readable from the survivor replica.',
+      'Decouples raw immutable event logs from downstream compute and eliminates single-node storage bottlenecks.'
   },
   {
     id: 'yarn',
-    name: 'YARN & MapReduce',
-    subtitle: 'ResourceManager + NodeManager',
+    name: 'YARN Batch Compute',
+    subtitle: 'ResourceManager + NM',
     tag: 'Distributed Compute',
     concept: 'Resource Negotiation & Data Locality',
     details:
-      'YARN schedules 11 parallel Map task containers on the NodeManager directly where HDFS blocks reside (data locality). Mappers filter and extract metric keys via Python standard streams.',
+      'YARN schedules parallel Python 3.5 Hadoop Streaming MapReduce jobs (Job 1 KPIs + Session Job 2A/2B + Co-purchase Job 3) under explicit cgroup CPU/RAM resource limits.',
     cloudConcept:
-      'Moves compute to the data instead of moving heavy data to compute, minimizing network I/O across cluster nodes.',
+      'Moves compute tasks to data blocks and shrinks 2M raw events down to curated <METRIC>\\t<KEY>\\t<VALUE> summaries.'
   },
   {
-    id: 'part',
-    name: 'part-00000',
-    subtitle: 'HDFS Output',
-    tag: 'Aggregated Results',
-    concept: 'MapReduce Output Consolidation',
+    id: 'postgres',
+    name: 'Curated SQL Tier',
+    subtitle: 'PostgreSQL / DBaaS',
+    tag: 'PaaS / DBaaS Ready',
+    concept: 'Hybrid Cloud Curated Warehousing (runs + curated_metrics)',
     details:
-      'Hadoop shuffle & sort routes identical keys to the Reducer. Reducer outputs 128 consolidated metric lines (FUNNEL, HOURLY, PROD_VIEW, PROD_PURCHASE) into /ecommerce/out/part-00000.',
+      'scripts/load_to_postgres.py upserts run provenance (dataset SHA-256, runtime, rows) and curated MapReduce metrics idempotently into PostgreSQL on private-data-tier or managed cloud DBaaS (?sslmode=require).',
     cloudConcept:
-      'Shrinks 2,000,000 input events down to 128 aggregated summary metrics ready for real-time querying.',
+      'Bridges private Hadoop batch processing with durable SQL run history for longitudinal comparisons across runs.'
   },
   {
     id: 'api',
-    name: 'Node.js Express API',
-    subtitle: 'Port :4000',
-    tag: 'Microservice Gateway',
-    concept: 'Decoupled Service Architecture & JMX Telemetry',
+    name: 'JWT REST Gateway',
+    subtitle: 'Express API (:4000)',
+    tag: 'Public + Private Tier',
+    concept: 'Dual-Homed Security Boundary & RBAC',
     details:
-      'Node.js REST service reads part-00000 into JSON and concurrently queries NameNode JMX metrics (/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState) for live cluster state.',
+      'Containerized Express API bridges public-tier (172.28.1.10) and private-data-tier (172.28.2.40), enforcing JWT authentication, admin/analyst RBAC, SLA tracking, and cost simulation.',
     cloudConcept:
-      'Provides a stateless API boundary decoupling big data storage from client-side analytics presentation.',
+      'Bastion/API gateway pattern keeping Hadoop and PostgreSQL ports unreachable from public networks.'
   },
   {
     id: 'dashboard',
-    name: 'React 19 Dashboard',
-    subtitle: 'Port :5173 + Three.js',
-    tag: 'Observability UI',
-    concept: 'Cloud Observability & 3D Telemetry',
+    name: 'Analytics Portal',
+    subtitle: 'React 19 + Streamlit',
+    tag: 'SaaS Presentation',
+    concept: 'Cloud Observability & Business Intelligence UI',
     details:
-      'Vite-powered single page application featuring a 3D WebGL particle funnel (@react-three/fiber), interactive SVG pipeline diagrams, and live fault-tolerance simulation.',
+      'Interactive analytics portal presenting executive funnel KPIs, product scoring, market-basket pairs, SLA health, cloud cost simulations, and SQL run history.',
     cloudConcept:
-      'Client-side visualization layer providing real-time operational insights and cluster health monitoring.',
-  },
+      'Delivers role-scoped SaaS consumption of Hadoop & PostgreSQL analytics over HTTPS/HTTP without cluster shell access.'
+  }
 ];
 
-export default function PipelineTab({ cluster = { replication: 2, live: false, liveNodes: 2, deadNodes: 0, underReplicated: 0 } }) {
-  const [selectedNodeId, setSelectedNodeId] = useState('hdfs');
-  const [simulatedDown, setSimulatedDown] = useState(false);
+export default function PipelineTab() {
+  const [selectedNodeId, setSelectedNodeId] = useState('postgres');
+  const [pipeline, setPipeline] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const selectedNode = PIPELINE_NODES.find((n) => n.id === selectedNodeId) || PIPELINE_NODES[1];
+  const loadData = () => {
+    setLoading(true);
+    Promise.all([
+      fetchPipeline().catch(() => null),
+      fetchHistory().catch(() => null)
+    ])
+      .then(([pRes, hRes]) => {
+        setPipeline(pRes);
+        setHistory(hRes);
+      })
+      .finally(() => setLoading(false));
+  };
 
-  const nodesState = [
-    { name: 'namenode', role: 'NameNode (Master)', ok: true, ip: '172.19.0.2:9000' },
-    { name: 'datanode1', role: 'DataNode (Worker)', ok: true, ip: '172.19.0.4:9866' },
-    { name: 'datanode2', role: 'DataNode (Worker)', ok: !simulatedDown, ip: '172.19.0.3:9866' },
-  ];
+  useEffect(() => {
+    let ignore = false;
+    Promise.all([
+      fetchPipeline().catch(() => null),
+      fetchHistory().catch(() => null)
+    ])
+      .then(([pRes, hRes]) => {
+        if (!ignore) {
+          setPipeline(pRes);
+          setHistory(hRes);
+          setLoading(false);
+        }
+      });
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="tab-pane" role="tabpanel" id="tab-how-it-works" aria-labelledby="tab-link-pipeline">
+        <LoadingSkeleton height={320} lines={6} />
+      </div>
+    );
+  }
+
+  const selectedNode = PIPELINE_NODES.find((n) => n.id === selectedNodeId) || PIPELINE_NODES[3];
+  const runs = history?.runs || [];
+  const latestRun = runs[0] || null;
+  const previousRun = runs[1] || null;
 
   return (
-    <div className="tab-pane" role="tabpanel" id="tab-how-it-works" aria-labelledby="tab-link-how-it-works">
-      <div className="tab-header">
+    <div className="tab-pane" role="tabpanel" id="tab-how-it-works" aria-labelledby="tab-link-pipeline">
+      <div className="tab-header flex-between">
         <div>
-          <h2>End-to-End Pipeline & Architecture</h2>
+          <h2>Hybrid Cloud Data Pipeline &amp; SQL Run History</h2>
           <p className="sub">
-            Interactive left-to-right architecture map. Click any stage to inspect its Cloud Computing mechanics.
+            {pipeline?.topology ||
+              'Private cloud compute (Docker/IaaS) + managed database (PaaS/DBaaS) + web analytics portal (SaaS)'}
           </p>
         </div>
+        <button type="button" className="filter-pill-btn active" onClick={loadData}>
+          Refresh SQL History
+        </button>
       </div>
 
-      {/* SVG Pipeline Map */}
+      {/* Live 4-Tier Hybrid Architecture Status */}
+      {pipeline?.tiers && (
+        <div className="cluster-metrics-bar">
+          {pipeline.tiers.map((t) => (
+            <div className="cluster-metric-item" key={t.stage}>
+              <span>{t.stage}</span>
+              <b style={{ fontSize: 13 }}>{t.status}</b>
+              <small style={{ color: 'var(--muted)', fontSize: 11 }}>{t.tech}</small>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Interactive 6-Stage Data Journey SVG */}
       <div className="panel wide pipeline-diagram-panel">
         <div className="diagram-container">
           <svg viewBox="0 0 1020 130" className="pipeline-svg" role="img" aria-label="Architecture Pipeline Map">
             <defs>
-              <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <marker id="arrow-hybrid" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--view)" />
               </marker>
             </defs>
 
-            {/* Connecting Flow Lines */}
             {[
               [140, 190],
               [310, 360],
               [480, 530],
               [650, 700],
-              [820, 870],
+              [820, 870]
             ].map(([x1, x2], idx) => (
               <g key={idx}>
-                {/* Background static line */}
                 <line x1={x1} y1="65" x2={x2} y2="65" stroke="var(--line-strong)" strokeWidth="2" />
-                {/* Animated dash flow */}
                 <line
                   x1={x1}
                   y1="65"
@@ -123,16 +177,14 @@ export default function PipelineTab({ cluster = { replication: 2, live: false, l
                   strokeWidth="2.5"
                   strokeDasharray="6 5"
                   className="connector-flow"
-                  markerEnd="url(#arrow)"
+                  markerEnd="url(#arrow-hybrid)"
                 />
               </g>
             ))}
 
-            {/* Pipeline Stage Nodes */}
             {PIPELINE_NODES.map((node, i) => {
               const x = 20 + i * 170;
               const isSelected = node.id === selectedNodeId;
-
               return (
                 <g
                   key={node.id}
@@ -159,118 +211,97 @@ export default function PipelineTab({ cluster = { replication: 2, live: false, l
                     stroke={isSelected ? 'var(--view)' : 'var(--line)'}
                     strokeWidth={isSelected ? '2.5' : '1.5'}
                   />
-                  <rect
-                    x="8"
-                    y="8"
-                    width="104"
-                    height="18"
-                    rx="4"
-                    fill={isSelected ? 'var(--view-tint)' : 'var(--bg)'}
-                  />
+                  <rect x="8" y="8" width="104" height="18" rx="4" fill={isSelected ? 'var(--view-tint)' : 'var(--bg)'} />
                   <text x="60" y="21" textAnchor="middle" className="node-stage-num">
                     STEP {i + 1}
                   </text>
                   <text x="60" y="48" textAnchor="middle" className="node-title">
-                    {node.name.length > 13 ? node.name.slice(0, 12) + '…' : node.name}
+                    {node.name.length > 13 ? `${node.name.slice(0, 12)}…` : node.name}
                   </text>
                   <text x="60" y="66" textAnchor="middle" className="node-sub">
-                    {node.subtitle.length > 15 ? node.subtitle.slice(0, 14) + '…' : node.subtitle}
+                    {node.subtitle.length > 15 ? `${node.subtitle.slice(0, 14)}…` : node.subtitle}
                   </text>
-                  <circle
-                    cx="60"
-                    cy="80"
-                    r="4"
-                    fill={isSelected ? 'var(--view)' : 'var(--line-strong)'}
-                  />
+                  <circle cx="60" cy="80" r="4" fill={isSelected ? 'var(--view)' : 'var(--line-strong)'} />
                 </g>
               );
             })}
           </svg>
         </div>
 
-        {/* Selected Stage Explanation Panel */}
         <div className="stage-explanation-card">
           <div className="explanation-header">
             <span className="concept-pill">{selectedNode.concept}</span>
             <h3>{selectedNode.name}</h3>
             <span className="subtitle-code">({selectedNode.subtitle})</span>
           </div>
-
           <p className="explanation-body">{selectedNode.details}</p>
-
           <div className="cloud-concept-highlight">
             <strong>Cloud Computing Concept:</strong> {selectedNode.cloudConcept}
           </div>
         </div>
       </div>
 
-      {/* Live Cluster State & Fault Tolerance Demo */}
-      <div className="panel wide fault-tolerance-panel">
-        <div className="ft-header">
+      {/* Curated SQL Run History & Run-over-Run Comparison */}
+      <div className="panel wide">
+        <div className="panel-title-row">
           <div>
-            <h3>HDFS Fault Tolerance & High Availability Demo</h3>
+            <h3>Curated SQL Tier — Batch Run History (`/api/history`)</h3>
             <p className="sub">
-              Live cluster report: {cluster.live ? 'Connected to NameNode JMX' : 'Saved Cluster Baseline'}. Replication factor {cluster.replication}.
+              PostgreSQL persistence on <code>private-data-tier</code> (`172.28.2.30:5432`) or managed DBaaS (`sslmode=require`).{' '}
+              Status: <strong>{history?.connected ? 'Connected' : history?.configured ? 'Configured / Unavailable' : 'Not Configured'}</strong>
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setSimulatedDown(!simulatedDown)}
-            className={`fault-toggle-btn ${simulatedDown ? 'btn-recover' : 'btn-kill'}`}
-          >
-            {simulatedDown ? 'Recover datanode2' : 'Kill datanode2'}
-          </button>
-        </div>
-
-        <div className="cluster-metrics-bar">
-          <div className="cluster-metric-item">
-            <span>Live DataNodes</span>
-            <b>{simulatedDown ? 1 : cluster.liveNodes || 2} / 2</b>
-          </div>
-          <div className="cluster-metric-item">
-            <span>Dead DataNodes</span>
-            <b style={{ color: simulatedDown ? 'var(--bad)' : 'inherit' }}>{simulatedDown ? 1 : cluster.deadNodes || 0}</b>
-          </div>
-          <div className="cluster-metric-item">
-            <span>Under-replicated Blocks</span>
-            <b style={{ color: simulatedDown ? 'var(--bad)' : 'inherit' }}>
-              {simulatedDown ? '11 (100%)' : cluster.underReplicated || 0}
-            </b>
-          </div>
-          <div className="cluster-metric-item">
-            <span>Missing Blocks</span>
-            <b style={{ color: 'var(--buy)' }}>0 (Zero Data Loss)</b>
-          </div>
-        </div>
-
-        <div className="nodes-grid">
-          {nodesState.map((node) => (
-            <div key={node.name} className={`node-card ${node.ok ? 'healthy' : 'dead'}`}>
-              <div className="node-card-top">
-                <span className="node-status-dot" aria-hidden="true" />
-                <b>{node.name}</b>
-              </div>
-              <span className="node-role">{node.role}</span>
-              <span className="node-ip">{node.ip}</span>
-              <p className="node-desc">
-                {node.ok ? 'Heartbeat OK (3s interval). Blocks verified healthy.' : 'Connection lost. Under-replication detected by NameNode.'}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        <div className="ft-verdict" role="status" aria-live="polite">
-          {simulatedDown ? (
-            <div className="verdict-box alert">
-              <strong>Simulated Fault Active:</strong> datanode2 stopped. NameNode detects under-replication (11 blocks with 1 replica remaining).
-              However, <strong>zero blocks are missing</strong>—reads continue seamlessly from datanode1, proving high availability and data redundancy.
-            </div>
-          ) : (
-            <div className="verdict-box healthy">
-              <strong>Cluster Healthy:</strong> All 11 HDFS blocks have 2 live copies across datanode1 and datanode2. Any file is concurrently readable from both worker nodes.
-            </div>
+          {latestRun && previousRun && (
+            <span className="simulation-pill">
+              Δ Conv: {(latestRun.session_conversion_pct - previousRun.session_conversion_pct).toFixed(2)} pts vs previous run
+            </span>
           )}
         </div>
+
+        {history?.note && <p className="sub" style={{ marginTop: 8 }}>{history.note}</p>}
+
+        {runs.length > 0 ? (
+          <div className="table-wrapper" style={{ marginTop: 12 }}>
+            <table className="enterprise-table">
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Dataset SHA-256</th>
+                  <th>Rows</th>
+                  <th>Elapsed (s)</th>
+                  <th>Total Sessions</th>
+                  <th>Views</th>
+                  <th>Cart Adds</th>
+                  <th>Purchases</th>
+                  <th>Session Conv.</th>
+                  <th>Source</th>
+                  <th>Loaded At</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((r) => (
+                  <tr key={r.run_id}>
+                    <td><code>{r.run_id}</code></td>
+                    <td><code>{String(r.dataset_sha256 || '').slice(0, 12)}…</code></td>
+                    <td>{Number(r.rows).toLocaleString()}</td>
+                    <td>{r.elapsed_seconds !== null ? `${r.elapsed_seconds}s` : '—'}</td>
+                    <td>{Number(r.total_sessions || 0).toLocaleString()}</td>
+                    <td>{Number(r.views || 0).toLocaleString()}</td>
+                    <td>{Number(r.carts || 0).toLocaleString()}</td>
+                    <td>{Number(r.purchases || 0).toLocaleString()}</td>
+                    <td>{r.session_conversion_pct !== null ? `${r.session_conversion_pct}%` : '—'}</td>
+                    <td>{r.source}</td>
+                    <td>{new Date(r.loaded_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="sub" style={{ marginTop: 12 }}>
+            No curated SQL runs stored yet. Run <code>scripts/load_to_postgres.py</code> to ingest Hadoop outputs.
+          </p>
+        )}
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+RUN apk add --no-cache python3 py3-psycopg2
 COPY clickstream-ui/package.json clickstream-ui/package-lock.json ./
 RUN npm ci --omit=dev
 COPY clickstream-ui/server ./server

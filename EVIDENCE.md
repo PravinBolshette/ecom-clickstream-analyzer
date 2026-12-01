@@ -398,3 +398,29 @@ Internet / Host Browser (Public IP)
   | **Azure Virtual Machines** | `Standard_B2ms` (`$0.0832/hr`) | `$0.2496` | `$0.006474` | `$0.003237` | `$182.21` | `$0.1942` | `$10.00` vs `$15.00` (`$0.10` ASSUMED) |
   | **AWS EC2 + EBS gp3** | `t3.large` (`$0.0832/hr`) | `$0.2496` | `$0.006474` | `$0.003237` | `$182.21` | `$0.1942` | `$8.00` vs `$12.00` (`$0.08` gp3 verified) |
 - **Unit Tests & UI Build:** `node --test clickstream-ui/server/auth.test.js clickstream-ui/server/sla_cost.test.js` -> `5 passed`; `npm --prefix clickstream-ui run lint` -> `0 errors, 0 warnings`; `npm --prefix clickstream-ui run build` -> built cleanly (`642ms`); `pytest` -> `33 passed in 7.13s`.
+
+---
+
+## 🗄️ Syllabus Phase 6: Hybrid Cloud Curated SQL Tier (PostgreSQL / PaaS DBaaS)
+
+### 1. Internal Private-Tier Database & Schema (`docker-compose.yml`, `database/schema.sql`, `scripts/load_to_postgres.py`)
+- Added `postgres` (`postgres:15-alpine`, IP `172.28.2.30`) strictly to `private-data-tier` (`internal: true`) with **zero host port bindings** (`Ports={"5432/tcp":null}`), avoiding collision with any host database and enforcing VPC private-subnet isolation.
+- Schema creates `runs(run_id, dataset_sha256, rows, elapsed_seconds, source, loaded_at)` and `curated_metrics(run_id, metric_type, key, value)`.
+- `scripts/load_to_postgres.py` supports both private `DATABASE_URL` and managed external PaaS DBaaS URLs (e.g. Neon / Supabase with `?sslmode=require`), deterministic `run_id`, and `ON CONFLICT DO UPDATE` upserts.
+
+### 2. Idempotency & SQL-vs-TSV Parity Proof
+- **Run 1 & Run 2 (`docker compose exec -T dashboard-api python3 /workspace/scripts/load_to_postgres.py ...`):**
+  - Run 1: `run_id="8d1626913189-4d45940c"`, `metrics_upserted=172893`, `db_runs_count=1`, `db_run_metrics_count=172893` (`1,025` `part-00000` + `1,270` `part-copurchase` + `170,598` `part-sessions`).
+  - Run 2 (repeat on identical outputs): `db_runs_count=1`, `db_run_metrics_count=172893` (zero duplicate rows).
+- **SQL vs `part-*` Parity Query (`curated_metrics` vs TSVs):**
+  ```text
+  CAT_PURCHASE: Books=28906, Electronics=8093, Fashion=24616, Home=14857, Sports=12309 (exact match)
+  FUNNEL: SEARCH=982025, VIEW=708062, ADD_TO_CART=221132, PURCHASE=88781 (exact match)
+  SESSION_FUNNEL: SEARCH=268132, VIEW=268132, ADD_TO_CART=164258, PURCHASE=77615 (exact match)
+  SESSION_TOTAL: VALID=268132 (exact match)
+  ```
+
+### 3. Live API & Portal Verification (`GET /api/pipeline`, `GET /api/history`, `PipelineTab.jsx`)
+- `analyst` role on `/api/pipeline` and `/api/history`: `403 Forbidden`.
+- `admin` role `/api/pipeline`: `200 OK` (`postgres.connected=true`, `runs_stored=1`, all 4 tiers `ACTIVE`, topology `"Private cloud compute (Docker/IaaS) + managed database (PaaS/DBaaS) + web analytics portal (SaaS)"`).
+- `admin` role `/api/history`: `200 OK`, returning enriched run `8d1626913189-4d45940c` (`rows=2000000`, `elapsed_seconds=49.99`, `views=708062`, `carts=221132`, `purchases=88781`, `total_sessions=268132`, `session_conversion_pct=28.95`).

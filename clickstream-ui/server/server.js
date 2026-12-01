@@ -24,6 +24,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import pg from 'pg';
 import { buildAllInsights, computeProductIntelligence, computeFrequentlyBoughtTogether, subBot } from './insights.js';
 import { authenticateCredentials, createRequireAuth, requireRole } from './auth.js';
 import {
@@ -389,6 +390,7 @@ app.get('/api', (_req, res) => {
       '/api/funnel',
       '/api/cluster',
       '/api/pipeline',
+      '/api/history',
       '/api/sla',
       '/api/cost-estimate',
       '/api/metrics',
@@ -911,19 +913,116 @@ app.get('/api/metrics', (_req, res) => {
   });
 });
 
+const DATABASE_URL = process.env.DATABASE_URL || '';
+const pgPool = DATABASE_URL
+  ? new pg.Pool({
+      connectionString: DATABASE_URL,
+      ssl: DATABASE_URL.includes('sslmode=require') ? { rejectUnauthorized: false } : false,
+      connectionTimeoutMillis: 3000
+    })
+  : null;
+
 // 8B. /api/pipeline (admin only)
-app.get('/api/pipeline', requireRole('admin'), (_req, res) => {
+app.get('/api/pipeline', requireRole('admin'), async (_req, res) => {
   const ins = getCachedInsights();
+  let dbConnected = false;
+  let dbRuns = 0;
+  if (pgPool) {
+    try {
+      const r = await pgPool.query('SELECT COUNT(*)::int AS cnt FROM runs');
+      dbConnected = true;
+      dbRuns = r.rows[0]?.cnt || 0;
+    } catch {
+      dbConnected = false;
+    }
+  }
   res.json({
     source: ins.source,
     topology: 'Private cloud compute (Docker/IaaS) + managed database (PaaS/DBaaS) + web analytics portal (SaaS)',
+    postgres: {
+      configured: Boolean(pgPool),
+      connected: dbConnected,
+      runs_stored: dbRuns
+    },
     tiers: [
       { stage: '1. Raw Data Lake Tier', tech: 'HDFS (namenode + datanodes, 16MB blocks, repl=2)', status: 'ACTIVE' },
       { stage: '2. Batch Compute Tier', tech: 'YARN + Python Hadoop Streaming (Job 1 + Session 2A/2B + Co-purchase)', status: 'ACTIVE' },
-      { stage: '3. Structured SQL Tier', tech: 'PostgreSQL on private-data-tier (runs + curated_metrics)', status: 'CONFIGURED' },
+      {
+        stage: '3. Structured SQL Tier',
+        tech: 'PostgreSQL on private-data-tier or PaaS DBaaS (runs + curated_metrics)',
+        status: dbConnected ? 'ACTIVE' : pgPool ? 'CONFIGURED' : 'NOT_CONFIGURED'
+      },
       { stage: '4. Analytics Portal Tier', tech: 'Express JWT Gateway + React 19 / Streamlit', status: 'ACTIVE' }
     ]
   });
+});
+
+// 8E. /api/history (admin only - hybrid SQL curated run history)
+app.get('/api/history', requireRole('admin'), async (_req, res) => {
+  if (!pgPool) {
+    return res.json({
+      configured: false,
+      connected: false,
+      runs: [],
+      note: 'DATABASE_URL not configured. Set private Postgres or managed DBaaS (sslmode=require).'
+    });
+  }
+  try {
+    const runsRes = await pgPool.query(`
+      SELECT run_id, dataset_sha256, rows, elapsed_seconds, source, loaded_at
+      FROM runs
+      ORDER BY loaded_at DESC
+      LIMIT 20
+    `);
+    const runs = runsRes.rows;
+    if (runs.length === 0) {
+      return res.json({ configured: true, connected: true, runs: [] });
+    }
+    const runIds = runs.map((r) => r.run_id);
+    const kpiRes = await pgPool.query(
+      `
+      SELECT run_id, metric_type, key, value
+      FROM curated_metrics
+      WHERE run_id = ANY($1)
+        AND metric_type IN ('FUNNEL', 'SESSION_FUNNEL', 'SESSION_TOTAL')
+      `,
+      [runIds]
+    );
+    const kpiByRun = {};
+    for (const row of kpiRes.rows) {
+      if (!kpiByRun[row.run_id]) kpiByRun[row.run_id] = {};
+      kpiByRun[row.run_id][`${row.metric_type}:${row.key}`] = Number(row.value);
+    }
+    const enrichedRuns = runs.map((r) => {
+      const m = kpiByRun[r.run_id] || {};
+      const views = m['FUNNEL:VIEW'] || 0;
+      const carts = m['FUNNEL:ADD_TO_CART'] || 0;
+      const purchases = m['FUNNEL:PURCHASE'] || 0;
+      const totalSessions = m['SESSION_TOTAL:VALID'] || m['SESSION_FUNNEL:SEARCH'] || 0;
+      const purchasingSessions = m['SESSION_FUNNEL:PURCHASE'] || 0;
+      return {
+        run_id: r.run_id,
+        dataset_sha256: r.dataset_sha256,
+        rows: Number(r.rows),
+        elapsed_seconds: r.elapsed_seconds !== null ? Number(r.elapsed_seconds) : null,
+        source: r.source,
+        loaded_at: r.loaded_at,
+        views,
+        carts,
+        purchases,
+        total_sessions: totalSessions,
+        session_conversion_pct: totalSessions > 0 ? Number(((purchasingSessions / totalSessions) * 100).toFixed(2)) : null
+      };
+    });
+    return res.json({ configured: true, connected: true, runs: enrichedRuns });
+  } catch (err) {
+    return res.json({
+      configured: true,
+      connected: false,
+      runs: [],
+      note: `PostgreSQL unavailable: ${err.message}`
+    });
+  }
 });
 
 function resolveRepoCandidates(relPath) {
