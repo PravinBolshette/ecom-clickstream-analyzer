@@ -120,14 +120,14 @@ const LOCATIONS = ['Pune', 'Mumbai', 'Delhi', 'Bangalore', 'Hyderabad'];
 // ── DETERMINISTIC FALLBACK DATA ──────────────────────────────────────────────
 // Complete fallback catalog used when Hadoop output directory is empty or missing.
 const DEMO_HOURLY = [
-  { hour: 0, events: 83814 },  { hour: 1, events: 83575 },  { hour: 2, events: 83586 },
-  { hour: 3, events: 82671 },  { hour: 4, events: 83069 },  { hour: 5, events: 81777 },
-  { hour: 6, events: 82291 },  { hour: 7, events: 82705 },  { hour: 8, events: 83799 },
-  { hour: 9, events: 83926 },  { hour: 10, events: 84803 }, { hour: 11, events: 83918 },
-  { hour: 12, events: 82482 }, { hour: 13, events: 83441 }, { hour: 14, events: 83159 },
-  { hour: 15, events: 83977 }, { hour: 16, events: 83738 }, { hour: 17, events: 84083 },
-  { hour: 18, events: 83885 }, { hour: 19, events: 83734 }, { hour: 20, events: 83341 },
-  { hour: 21, events: 82744 }, { hour: 22, events: 82605 }, { hour: 23, events: 82877 }
+  { hour: 0, events: 42000 },  { hour: 1, events: 31000 },  { hour: 2, events: 24000 },
+  { hour: 3, events: 21000 },  { hour: 4, events: 25000 },  { hour: 5, events: 38000 },
+  { hour: 6, events: 58000 },  { hour: 7, events: 79000 },  { hour: 8, events: 92000 },
+  { hour: 9, events: 98000 },  { hour: 10, events: 105000 }, { hour: 11, events: 96000 },
+  { hour: 12, events: 88000 }, { hour: 13, events: 95000 }, { hour: 14, events: 118000 },
+  { hour: 15, events: 134000 }, { hour: 16, events: 129000 }, { hour: 17, events: 114000 },
+  { hour: 18, events: 99000 }, { hour: 19, events: 86000 }, { hour: 20, events: 74000 },
+  { hour: 21, events: 65000 }, { hour: 22, events: 56000 }, { hour: 23, events: 48000 }
 ];
 
 const DEMO_FUNNEL = {
