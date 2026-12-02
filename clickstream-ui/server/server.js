@@ -481,11 +481,13 @@ app.get('/api/categories', (_req, res) => {
       cartAdds = ca.ADD_TO_CART || 0;
       purchases = ca.PURCHASE || 0;
     } else {
-      // Deterministic proportion derived from total funnel
+      // Deterministic proportion derived from total funnel with realistic per-category conversion
       const w = CAT_WEIGHTS[cat] || 0.2;
+      const CAT_CART_RATE = { Electronics: 0.24, Fashion: 0.34, Home: 0.36, Sports: 0.38, Books: 0.48 };
+      const CAT_CONV_RATE = { Electronics: 0.095, Fashion: 0.165, Home: 0.18, Sports: 0.195, Books: 0.285 };
       views = Math.round((funnel.VIEW || 0) * w);
-      cartAdds = Math.round((funnel.ADD_TO_CART || 0) * w);
-      purchases = Math.round((funnel.PURCHASE || 0) * w);
+      cartAdds = Math.round(views * (CAT_CART_RATE[cat] || 0.35));
+      purchases = Math.round(views * (CAT_CONV_RATE[cat] || 0.17));
     }
 
     const viewToCartRate = views > 0 ? (cartAdds / views) * 100 : 0;
