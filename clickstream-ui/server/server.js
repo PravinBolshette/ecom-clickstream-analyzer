@@ -401,7 +401,8 @@ app.get('/api', (_req, res) => {
       '/api/insights/customers',
       '/api/insights/time-location',
       '/api/insights/quality',
-      '/api/insights/recommendations'
+      '/api/insights/recommendations',
+      '/api/recommendations'
     ]
   });
 });
@@ -775,6 +776,73 @@ app.get('/api/insights/recommendations', (_req, res) => {
   res.json({ source: ins.source, recommendations: ins.recommendations });
 });
 
+// Persistent recommendations: Supabase/PostgreSQL first, Hadoop rule fallback second.
+app.get('/api/recommendations', async (_req, res) => {
+  if (pgPool) {
+    try {
+      const latestRun = await pgPool.query(`
+        SELECT r.run_id, r.loaded_at
+        FROM runs r
+        WHERE EXISTS (
+          SELECT 1 FROM recommendations rec WHERE rec.run_id = r.run_id
+        )
+        ORDER BY r.loaded_at DESC
+        LIMIT 1
+      `);
+
+      if (latestRun.rows.length > 0) {
+        const run = latestRun.rows[0];
+        const result = await pgPool.query(
+          `
+          SELECT id, run_id, rec_type, priority, target_entity, title,
+                 action_text, expected_impact, created_at
+          FROM recommendations
+          WHERE run_id = $1
+          ORDER BY
+            CASE priority
+              WHEN 'HIGH' THEN 1
+              WHEN 'MEDIUM' THEN 2
+              ELSE 3
+            END,
+            id ASC
+          `,
+          [run.run_id]
+        );
+        return res.json({
+          source: 'supabase-postgres',
+          run_id: run.run_id,
+          loaded_at: run.loaded_at,
+          recommendations: result.rows
+        });
+      }
+    } catch {
+      // Unreachable/offline database or not-yet-migrated schema: use local rules.
+    }
+  }
+
+  const ins = getCachedInsights();
+  const fallback = (ins.recommendations || []).map((rec, index) => ({
+    id: null,
+    run_id: null,
+    rec_type: index < 2 ? 'MERCHANDISING' : 'FUNNEL_OPTIMIZATION',
+    priority: index < 3 ? 'HIGH' : index < 7 ? 'MEDIUM' : 'LOW',
+    target_entity: rec.category || null,
+    title: rec.category || 'Business Recommendation',
+    action_text: rec.text || '',
+    expected_impact: rec.impact_score != null
+      ? `Estimated impact score: ${Number(rec.impact_score).toFixed(2)}`
+      : null,
+    created_at: null
+  }));
+
+  return res.json({
+    source: 'local-fallback',
+    run_id: null,
+    loaded_at: null,
+    recommendations: fallback
+  });
+});
+
 // 8. /api/cluster (admin only)
 // Live NameNode JMX probe with high-fidelity simulated fallback
 app.get('/api/cluster', requireRole('admin'), async (_req, res) => {
@@ -913,12 +981,18 @@ app.get('/api/metrics', (_req, res) => {
   });
 });
 
-const DATABASE_URL = process.env.DATABASE_URL || '';
+const DATABASE_URL = (process.env.DATABASE_URL || '')
+  .trim()
+  .replace(/^['"]/, '')
+  .replace(/['"]$/, '');
 const pgPool = DATABASE_URL
   ? new pg.Pool({
       connectionString: DATABASE_URL,
-      ssl: DATABASE_URL.includes('sslmode=require') ? { rejectUnauthorized: false } : false,
-      connectionTimeoutMillis: 3000
+      ssl: DATABASE_URL.includes('sslmode=require') || DATABASE_URL.includes('supabase')
+        ? { rejectUnauthorized: false }
+        : false,
+      connectionTimeoutMillis: 3000,
+      query_timeout: 5000
     })
   : null;
 
@@ -1090,13 +1164,15 @@ if (fs.existsSync(distPath)) {
 }
 
 // ── SERVER LIFECYCLE ──────────────────────────────────────────────────────────
-const _server = app.listen(PORT, () => {
-  console.log(`[Clickstream API] Running on http://localhost:${PORT}`);
-  console.log(`[Clickstream API] Data directory: ${DATA_DIR || 'auto-resolved'}`);
-  console.log(`[Clickstream API] NameNode target: ${NAMENODE_URL}`);
-  if (fs.existsSync(distPath)) {
-    console.log(`[Clickstream API] Production mode: Serving built SPA from ${distPath}`);
-  }
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`[Clickstream API] Running on http://localhost:${PORT}`);
+    console.log(`[Clickstream API] Data directory: ${DATA_DIR || 'auto-resolved'}`);
+    console.log(`[Clickstream API] NameNode target: ${NAMENODE_URL}`);
+    if (fs.existsSync(distPath)) {
+      console.log(`[Clickstream API] Production mode: Serving built SPA from ${distPath}`);
+    }
+  });
+}
 
 export default app;
