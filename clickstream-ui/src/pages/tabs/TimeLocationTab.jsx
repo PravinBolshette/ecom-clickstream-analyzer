@@ -66,9 +66,9 @@ export default function TimeLocationTab() {
     <div className="tab-pane" role="tabpanel" id="tab-time-location">
       <div className="tab-header flex-between">
         <div>
-          <h2>Time, Location, Forecasting & Quality Risk</h2>
+          <h2>Time, Location &amp; Daily Trends</h2>
           <p className="sub">
-            IST peak hours by category/city, winning category per metro, 7-day moving average demand forecast, 2σ hourly anomaly detection, and bot filtering.
+            See when shoppers are most active in India (IST), which categories win in each city, next-day product demand, and bot traffic removed.
           </p>
         </div>
         <SourceBadge source={src} />
@@ -78,43 +78,43 @@ export default function TimeLocationTab() {
       <div className="kpis-grid">
         <TiltCard maxTilt={8} className="kpi-card-panel">
           <div className="kpi-card-head">
-            <span className="kpi-title">Bot Sessions Excluded</span>
+            <span className="kpi-title">Bot Sessions Removed</span>
             <SourceBadge source={qual.source || src} />
           </div>
           <b className="kpi-metric-val">{fmt(qual.bot_sessions_excluded)}</b>
           <span className="kpi-meta-sub">{qual.bot_session_pct}% of sessions ({fmt(qual.bot_events_excluded)} events)</span>
-          <small className="kpi-def-help">Metric definition: Sessions with ≥20 events and &gt;12 events/min excluded from business KPIs.</small>
+          <small className="kpi-def-help">Automated scraper sessions are filtered out so numbers reflect real shoppers.</small>
         </TiltCard>
 
         <TiltCard maxTilt={8} className="kpi-card-panel">
           <div className="kpi-card-head">
-            <span className="kpi-title">Hourly Mean ± 2σ Band</span>
+            <span className="kpi-title">Average Hourly Traffic</span>
             <SourceBadge source={qual.source || src} />
           </div>
           <b className="kpi-metric-val">{fmt(qual.hourly_mean)}</b>
-          <span className="kpi-meta-sub">σ={fmt(qual.hourly_stdev)} · Upper 2σ={fmt(qual.threshold_upper)}</span>
-          <small className="kpi-def-help">Metric definition: Hours exceeding mean ± 2 standard deviations are flagged as anomalies.</small>
+          <span className="kpi-meta-sub">High-traffic alert above {fmt(qual.threshold_upper)} events/hr</span>
+          <small className="kpi-def-help">Typical number of real shopper clicks per hour across the day.</small>
         </TiltCard>
 
         <TiltCard maxTilt={8} className="kpi-card-panel">
           <div className="kpi-card-head">
-            <span className="kpi-title">2σ Anomalous Hours</span>
+            <span className="kpi-title">Unusual Traffic Spikes</span>
             <SourceBadge source={qual.source || src} />
           </div>
           <b className="kpi-metric-val">{qual.anomalous_hours?.length || 0}</b>
           <span className="kpi-meta-sub">
-            {qual.anomalous_hours?.length ? qual.anomalous_hours.map((h) => h.label_ist).join(', ') : 'All 24h within ±2σ'}
+            {qual.anomalous_hours?.length ? qual.anomalous_hours.map((h) => h.label_ist).join(', ') : 'All 24 hours are within normal range'}
           </span>
-          <small className="kpi-def-help">Metric definition: Count of hourly buckets where |z-score| &gt; 2.0.</small>
+          <small className="kpi-def-help">Hours where traffic jumped unusually high or dropped unusually low.</small>
         </TiltCard>
       </div>
 
-      {/* 24-Hour Curve with 2-Sigma Threshold */}
+      {/* 24-Hour Traffic Curve */}
       <TiltCard maxTilt={3} className="panel wide">
         <div className="panel-title-row">
           <div>
-            <h3>24-Hour Traffic Quality & ±2σ Anomaly Threshold</h3>
-            <p className="sub">Metric definition: Bot-filtered hourly event curve plotted against the μ + 2σ ceiling ({fmt(qual.threshold_upper)}).</p>
+            <h3>24-Hour Shopper Traffic</h3>
+            <p className="sub">Hourly shopper clicks (with bot traffic removed) compared against the high-traffic alert line ({fmt(qual.threshold_upper)}).</p>
           </div>
           <SourceBadge source={qual.source || src} />
         </div>
@@ -124,7 +124,7 @@ export default function TimeLocationTab() {
               <XAxis dataKey="hour_utc" tickFormatter={(h) => `${h}h`} tick={{ fill: 'var(--muted)' }} />
               <YAxis tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} tick={{ fill: 'var(--muted)' }} />
               <Tooltip formatter={(v) => [fmt(v), 'Events']} labelFormatter={(h) => `${String(h).padStart(2, '0')}:00 UTC`} />
-              <ReferenceLine y={qual.threshold_upper} stroke="#ef4444" strokeDasharray="4 4" label="μ+2σ" />
+              <ReferenceLine y={qual.threshold_upper} stroke="#ef4444" strokeDasharray="4 4" label="High Traffic Limit" />
               <Area type="monotone" dataKey="events" stroke="#38bdf8" fill="rgba(56, 189, 248, 0.25)" />
             </AreaChart>
           </ResponsiveContainer>
