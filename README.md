@@ -59,12 +59,19 @@ Produces `clickstream.csv` and `clickstream_manifest.json` (recording row count,
 
 The multi-node Hadoop 3.x cluster is containerized with Docker Compose.
 
-### Cluster Topology (`docker-compose.yml`)
-- **`namenode`**: Master Node (HDFS NameNode + Web UI on port `9870`, HDFS RPC port `9000`)
-- **`datanode1`**: DataNode 1 (Storage container)
-- **`datanode2`**: DataNode 2 (Storage container for replication)
-- **`resourcemanager`**: YARN Master (ResourceManager Web UI on port `8088`)
-- **`nodemanager`**: YARN Worker (NodeManager)
+### Cluster Profiles, Topology & VPC Firewall (`docker-compose.yml`)
+- **Networks:** Dual-CIDR segmentation (`public-tier: 172.28.1.0/24` and `private-data-tier: 172.28.2.0/24` with `internal: true`).
+- **Compose Profiles:**
+  - **Default (`docker compose up -d`):** `namenode` (`.2.10`), `datanode1` (`.2.11`), `datanode2` (`.2.12`), `resourcemanager` (`.2.20`), `nodemanager` (`.2.21`), `postgres` (`.2.30`), `dashboard-api` (`172.28.1.10` + `172.28.2.40`).
+  - **Elastic Scale (`docker compose --profile scale up -d`):** adds `datanode3` (`.2.13`) and `nodemanager2` (`.2.22`). Managed cleanly via `scripts/scale_cluster.{ps1,sh}` and `scripts/scale_down.{ps1,sh}`.
+  - **Debug (`docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d`):** temporarily binds `127.0.0.1:9870` (NameNode UI) and `127.0.0.1:8088` (YARN UI) to localhost only.
+
+| Service | Tier / IP | Exposed Host Ports | Firewall Rule |
+|---|---|---|---|
+| `dashboard-api` | `public-tier` (`172.28.1.10`) + `private-data-tier` (`172.28.2.40`) | `4000:4000` | Public ingress allowed on `:4000` |
+| `namenode`, `datanode1..3` | `private-data-tier` (`172.28.2.10-.13`) | None (default) | Blocked from host & `public-tier` |
+| `resourcemanager`, `nodemanager*` | `private-data-tier` (`172.28.2.20-.22`) | None (default) | Blocked from host & `public-tier` |
+| `postgres` | `private-data-tier` (`172.28.2.30`) | None | Reachable only inside `private-data-tier` (`5432`) |
 
 ### Cluster Operations Commands
 
@@ -300,7 +307,7 @@ All `/api/*` endpoints except `/api/health` and `/api/login` require a signed JW
 |---|---|---|---|---|
 | `/api` | `GET` | JWT | API status, version, and catalog of registered endpoints | Internal |
 | `/api/health` | `GET` | Public | Service liveness, uptime, and health status | System |
-| `/api/login` | `POST` | Public | JWT authentication using `DEMO_USER` / `DEMO_PASS` from `.env` (rate-limited) | Auth |
+| `/api/login` | `POST` | Public | JWT authentication using `ADMIN_*` or `ANALYST_*` credentials from `.env` (rate-limited, returns `role`) | Auth |
 | `/api/summary` | `GET` | JWT | Session-based & event-level executive KPIs, bot exclusion count, peak hour | `part-*` / Demo |
 | `/api/categories` | `GET` | JWT | 5-category performance matrix (views, carts, purchases, conversion rates) | `part-00000` / Demo |
 | `/api/products` | `GET` | JWT | Catalog metrics with configurable Score, Pareto ABC, and median Quadrants | `part-00000` / Demo |
@@ -308,7 +315,11 @@ All `/api/*` endpoints except `/api/health` and `/api/login` require a signed JW
 | `/api/locations` | `GET` | JWT | City performance across `Mumbai`, `Delhi`, `Bangalore`, `Hyderabad`, `Pune` | `part-00000` / Demo |
 | `/api/hourly` | `GET` | JWT | 24-hour bot-filtered diurnal traffic curve with peak hour | `part-*` / Demo |
 | `/api/funnel` | `GET` | JWT | Ordered session-based conversion funnel (`SEARCH` → `VIEW` → `ADD_TO_CART` → `PURCHASE`) + event-level reference | `part-sessions` / Demo |
-| `/api/cluster` | `GET` | JWT | Live NameNode JMX probe (DataNodes, capacity, blocks) with simulated fallback | Hadoop JMX / Simulated |
+| `/api/cluster` | `GET` | JWT (`admin`) | Live NameNode JMX probe (DataNodes, capacity, blocks) with simulated fallback | Hadoop JMX / Simulated |
+| `/api/pipeline` | `GET` | JWT (`admin`) | Hybrid 4-tier architecture status & Postgres connection probe | Internal + PostgreSQL |
+| `/api/history` | `GET` | JWT (`admin`) | Historical curated batch runs and conversion comparisons from PostgreSQL | PostgreSQL (`runs` + `curated_metrics`) |
+| `/api/sla` | `GET` | JWT (`admin`) | Observed rolling-window SLA telemetry (`availability`, `p50/p95/p99`, 2M batch compliance) | Rolling Window + `config/sla.json` |
+| `/api/cost-estimate` | `GET` | JWT (`admin`) | Simulated 3-VM vs Local Docker cost comparison across GCP, Azure, and AWS | `config/pricing.json` + `benchmark_results.csv` |
 | `/api/metrics` | `GET` | JWT | Backward-compatible summary + hourly + top 8 products payload | `part-00000` / Demo |
 | `/api/insights` | `GET` | JWT | Complete Business Analyzer bundle (all 6 insight groups) | `part-*` / Demo |
 | `/api/insights/products` | `GET` | JWT | Revenue vs. unit rankings, Product Score (`?wRev=&wV2c=&wC2p=`), Quadrants, ABC, price bands | `part-*` / Demo |
@@ -345,26 +356,39 @@ Cloud_Computing_CP/
 ├── copurchase_mapper.py      # Co-purchase Mapper (PAIR product pairs)
 ├── parity_check.py           # MapReduce vs. pandas groupby exact parity verifier
 ├── benchmark.ps1             # 3-run scalability benchmark (100K / 1M / 2M)
-├── benchmark_results.csv     # Benchmark timings (UTF-8 without BOM, LF)
-├── docker-compose.yml        # 5-container Hadoop 3.2.1 HDFS + YARN topology
+├── benchmark_results.csv     # Multi-config YARN scaling timings (UTF-8 no-BOM, LF)
+├── docker-compose.yml        # Dual-CIDR VPC + HDFS/YARN/Postgres/API + scale profile
+├── docker-compose.debug.yml  # Localhost-only 127.0.0.1:9870 / 8088 debug override
+├── Dockerfile.dashboard      # Multi-stage React + Express API + Python/psycopg2 image
+├── config/
+│   ├── sla.json              # SLA targets (99.9% avail, <200ms p95, <60s 2M batch)
+│   └── pricing.json          # Cloud pricing simulation rates (GCP, Azure, AWS)
+├── database/
+│   └── schema.sql            # Curated SQL schema (runs + curated_metrics)
+├── scripts/
+│   ├── scale_cluster.{ps1,sh}# Elastic scale-up + hdfs balancer scripts
+│   ├── scale_down.{ps1,sh}   # Graceful DataNode decommission scripts
+│   └── load_to_postgres.py   # Idempotent HDFS TSV -> PostgreSQL ETL loader
 ├── docker/hadoop-python/     # Custom Dockerfiles adding Python 3 to NameNode/NodeManager
 ├── analytics/
-│   └── insights.py           # Phase 5 Python Business Analyzer (reads TSV outputs only)
+│   └── insights.py           # Python Business Analyzer (reads TSV outputs only)
 ├── app.py                    # Streamlit + Plotly dashboard (5 Analyzer tabs, port 8501)
 ├── tests/                    # Active pytest suite (generator, MapReduce/parity, insights)
 ├── pytest.ini                # Scopes pytest to tests/ (excludes archive/)
 ├── archive/                  # Archived legacy/unused code (src/, config/, database/, scripts/)
-├── EVIDENCE.md               # Single-source-of-truth verification log
+├── EVIDENCE.md               # Syllabus-mapped single-source-of-truth verification log
 ├── README.md                 # Project runbook, API reference & viva cheat sheet
 └── clickstream-ui/           # React 19 + Vite + Express 5 + Three.js + Recharts
     ├── server/
-    │   ├── server.js         # JWT-protected Express API & single-port SPA server
+    │   ├── server.js         # Dual-homed JWT API, RBAC, SLA, Cost & SQL history routes
+    │   ├── auth.js           # Constant-time IAM credential & role enforcement
+    │   ├── sla_cost.js       # Rolling-window SLA tracker & multi-cloud cost simulator
     │   └── insights.js       # JS Business Analyzer matching analytics/insights.py
     └── src/
         ├── pages/
         │   ├── Login.jsx     # Env-authenticated login form (no prefilled secrets)
-        │   ├── Home.jsx      # 3D Hero + WAI-ARIA tabs
-        │   └── tabs/         # Overview, ProductIntelligence, Customers, TimeLocation, Recommendations, Categories, Behavior, Cluster
+        │   ├── Home.jsx      # 3D Hero, role badge & RBAC-gated WAI-ARIA tabs
+        │   └── tabs/         # Overview, ProductIntelligence, Customers, TimeLocation, Recommendations, Categories, Cluster, Pipeline
         └── components/       # TiltCard, IsometricFunnel, IsometricCluster, ClusterScene3D, HeroScene3D, SourceBadge
 ```
 
@@ -372,34 +396,55 @@ Cloud_Computing_CP/
 
 ## 🎓 One-Page Viva Cheat Sheet
 
-### 1. Pipeline Diagram
+### 1. Seven Syllabus Features (3-Line Summary: What · Why · How Proved)
+1. **Container cgroup Resource Isolation (`docker-compose.yml` — Unit II)**
+   - *What:* Enforces explicit CPU and memory limits/reservations across NameNode (`640M`), DataNodes (`512M`), ResourceManager (`640M`), NodeManagers (`5G`/`2.5G`), Postgres (`256M`), and API (`512M`).
+   - *Why:* Prevents noisy-neighbor OOM crashes on shared host RAM (`7.459 GiB`) and demonstrates OS-level container virtualization vs. hypervisor VMs.
+   - *How Proved:* `docker inspect` (`Memory` / `NanoCpus` fields), `docker stats --no-stream`, and successful 2M-row YARN job execution under cgroup limits.
+2. **Elastic Cluster Scaling & Benchmarks (`scale` profile + `scripts/scale_*.ps1` — Unit II)**
+   - *What:* Adds optional `datanode3` and `nodemanager2` under Compose profile `scale`, plus scale-up (`hdfs balancer`) and graceful DataNode decommission scripts.
+   - *Why:* Tests horizontal capacity and block rebalancing empirically against Amdahl's Law on shared hardware.
+   - *How Proved:* `hdfs fsck` (`2 -> 3` live DNs), `hdfs balancer` output, and 3-run benchmarks (`2DN+1NM`: `93.37s`, `3DN+1NM`: `97.14s` `0.96x`, `3DN+2NM`: `55.59s` `1.68x`, `84%` efficiency).
+3. **Dual-CIDR VPC Segmentation & Firewalling (`docker-compose.yml` — Unit VI)**
+   - *What:* Isolates `public-tier` (`172.28.1.0/24`) from `internal: true` `private-data-tier` (`172.28.2.0/24`), with only `dashboard-api` (`4000`) dual-homed as the public gateway.
+   - *Why:* Prevents direct Internet/host exposure of Hadoop RPC/HTTP ports (`9000`, `9870`, `8088`) and PostgreSQL (`5432`).
+   - *How Proved:* `docker network inspect`, host port denial checks, public-only `node:22-alpine` blocked (`TimeoutError`) reaching `172.28.2.11:9864`, while `dashboard-api` probes `namenode` live.
+4. **IAM Roles & Server-Side RBAC (`auth.js`, `server.js`, `Home.jsx` — Unit V)**
+   - *What:* Dual env credentials (`admin` / `analyst`) verified via `crypto.timingSafeEqual`, signed JWTs with `role`, and `requireRole('admin')` guarding infra/governance routes.
+   - *Why:* Separates business analysts from cluster administration, SLA telemetry, cost modeling, and SQL run history (least privilege).
+   - *How Proved:* `node --test auth.test.js` (`3 passed`) and live HTTP checks (`401` no token, `200` analyst `/api/summary`, `403` analyst `/api/cluster`/`/api/sla`/`/api/history`, `200` admin).
+5. **Rolling-Window SLA Compliance Monitor (`sla_cost.js`, `config/sla.json`, `/api/sla` — Unit V)**
+   - *What:* Tracks HTTP API latency (`p50/p95/p99`) and `5xx` error rates over a `3600 s` window (`min_sample_requests=20`) alongside latest 2M batch duration.
+   - *Why:* Measures operational SLAs honestly (`Insufficient data` below `20` requests; `Met` vs `Breached` strictly over the observed window).
+   - *How Proved:* `sla_cost.test.js` unit tests + live `/api/sla` transition from `Insufficient data` (`8` reqs) to `Met` (`33` reqs, `100%` avail, `p95=13.46 ms`, batch `49.99 s`).
+6. **Multi-Cloud Cost & Billing Simulator (`config/pricing.json`, `/api/cost-estimate` — Unit V)**
+   - *What:* Computes simulated job-run, 1M-row, monthly 24x7 vs. on-demand (30 runs), and `repl=2` vs. `repl=3` storage costs for GCP (`e2-standard-2`), Azure (`Standard_B2ms`), AWS (`t3.large` + EBS `gp3`) vs. `$0` Local Docker.
+   - *Why:* Quantifies FinOps trade-offs between always-on Hadoop clusters and ephemeral on-demand batch execution.
+   - *How Proved:* Public prices cited with `2026-12-01` date + `ASSUMED` storage disclaimers, `sla_cost.test.js` determinism test, and live `/api/cost-estimate` table in `ClusterTab.jsx`.
+7. **Hybrid Cloud Curated SQL Tier (`postgres`, `database/schema.sql`, `scripts/load_to_postgres.py`, `/api/history` — Units I & III)**
+   - *What:* Persists MapReduce run provenance (`runs`) and `172,893` aggregated metrics (`curated_metrics`) into private PostgreSQL (`172.28.2.30:5432`) with TLS support (`?sslmode=require`) for cloud DBaaS (Neon/Supabase).
+   - *Why:* Connects Private IaaS Hadoop batch storage to PaaS/DBaaS SQL warehousing for durable run-over-run comparisons in the SaaS UI (`PipelineTab.jsx`).
+   - *How Proved:* Running `load_to_postgres.py` twice (`db_runs_count=1`, `172,893` metrics, zero duplicates), exact SQL-vs-TSV parity check, and live `/api/history` UI rendering.
+
+### 2. Pipeline Diagram
 ```text
-[generate_data.py] --(2M rows, 164.89 MB, seed=42)--> [HDFS: 11 x 16MB blocks, repl=2 on datanode1 & datanode2]
+[generate_data.py] --(2M rows, 164.89 MB, seed=42)--> [HDFS: 11 x 16MB blocks, repl=2 on private-data-tier]
         |
-        +--> [YARN Job 1: mapper.py -> combiner reducer.py -> reducer.py] --------> part-00000 (1,025 keys)
-        +--> [YARN Job 2A: session_mapper/reducer (by session_id)] --+--> [Job 2B] -> part-sessions (funnel, bots, RFM)
-                                                                      +--> [Job 3]  -> part-copurchase (PAIR lift)
+        +--> [YARN Job 1: mapper.py -> combiner -> reducer.py] ----------> part-00000 (1,025 keys)
+        +--> [YARN Job 2A -> 2B: session_*.py] --------------------------> part-sessions (170,598 keys)
+        +--> [YARN Job 3: copurchase_mapper.py] -------------------------> part-copurchase (1,270 keys)
         |
         v
-[analytics/insights.py & clickstream-ui/server/insights.js (reads TSVs only)]
+[scripts/load_to_postgres.py] --(idempotent upsert)--> [PostgreSQL 15 / Managed PaaS DBaaS (172,893 rows)]
         |
-        +--> [Streamlit (port 8501)] & [Express JWT API + React 19 UI (port 4000)]
+        v
+[dashboard-api (:4000, Public+Private Bastion)] --> [React 19 SaaS Portal & RBAC Tabs]
 ```
 
-### 2. Why Session-Based Metrics (vs. Event-Level)
-- Event-level metrics count clicks (`PURCHASE / VIEW`), which is skewed if one user views a product 5 times or a bot scrapes 40 pages.
-- **Session-based metrics** group every click by `session_id`, filter out bot sessions (`8,436` excluded), and measure real shopper journeys: **Conversion = purchasing sessions / valid sessions (`28.95%`)** and **Abandonment = carted sessions without purchase / carted sessions (`52.75%`)**.
-
-### 3. Metric & Analyzer Insight Cheat Sheet
-- **Product Score (0–100):** Weighted composite of normalized revenue (`0.50`), view→cart (`0.25`), cart→buy (`0.25`); top 10 tagged `Highly saleable`.
-- **Quadrants (Median Split):** **Stars** (high views, high conv → keep stocked), **Hidden gems** (low views, high conv → promote visibility), **Traffic traps** (high views, low conv → fix price/listing), **Dogs** (low/low).
-- **Pareto / ABC:** Class `A` = top products up to 80% revenue (`18` products = `81.4%`); `B` = next 15%; `C` = final 5%.
-- **Co-Purchase Support / Confidence / Lift:** `Support` = joint basket %; `Confidence` = $P(B|A)$; `Lift > 1` means items co-occur more often than chance.
-- **RFM Segments:** Groups buyers by Recency, Frequency (orders), and Monetary spend (`Champions`, `Loyal`, `At-risk`, `One-time buyers`).
-- **Device Gap & Session Quality:** Compares traffic share vs. order share (`Mobile` ~60% traffic vs `Desktop` higher conversion) and buyer vs. non-buyer session depth (`603s / 8.54 events` vs `371.4s / 5.64 events`).
-- **7-Day SMA Forecast & 2σ Risk:** Predicts next-day units for top 5 products via 7-day average (limitation: assumes stationary demand, ignores promos/seasonality) and flags hourly spikes/drops beyond `μ ± 2σ`.
-
-### 4. Known Limitations
-1. **Distributed storage, single-node compute:** `2` HDFS DataNodes (`datanode1`, `datanode2`) replicate blocks, but only `1` YARN NodeManager runs on the same Docker host.
-2. **Single NameNode (SPOF):** No Standby NameNode / HA quorum.
-3. **Batch & synthetic:** Uses generated 7-day data and batch Hadoop Streaming rather than live streaming ingestion.
+### 3. Known Limitations
+1. **Single NameNode (SPOF):** No Standby NameNode / ZooKeeper HA quorum.
+2. **Shared single-host resources:** All DataNodes, NodeManagers, Postgres, and API containers share one host (`16` CPUs, `7.459 GiB` Docker RAM).
+3. **Synthetic workload:** Deterministic 7-day dataset rather than real-time streaming ingestion (Kafka/Kinesis).
+4. **Short observed SLA window:** Telemetry measures only the in-memory rolling window since container startup (`<= 3600 s`).
+5. **Simulated cloud costs:** Derived from listed on-demand rates (`2026-12-01`) + local runtimes; excludes network egress and spot discounts.
+6. **Optional external DBaaS:** Local private `postgres` runs by default; cross-cloud hybrid persistence uses an external `DATABASE_URL` (`?sslmode=require`).

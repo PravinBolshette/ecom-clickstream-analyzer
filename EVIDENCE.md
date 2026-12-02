@@ -2,6 +2,27 @@
 
 This document tracks verified execution evidence, command outputs, and Cloud Computing concepts from **one canonical dataset** (`seed=42`, `2,000,000` rows, `sha256: 8d16269131890b20c25d0010d0dee170e1b50dd5902af64197d0dfbe1d73a970`).
 
+## 🎓 VIT Cloud Computing Syllabus Mapping (Units I–VI)
+
+| Syllabus Unit | Cloud Computing Concept | File / Service in Repo | Verified Real Evidence |
+|---|---|---|---|
+| **Unit I** — Cloud Models & Fundamentals | IaaS / PaaS / SaaS, Cluster vs. Distributed Computing, Private & Hybrid Cloud | `docker-compose.yml`, `database/schema.sql`, `scripts/load_to_postgres.py`, `PipelineTab.jsx`, `/api/pipeline`, `/api/history` | HDFS (`namenode` + `datanode1..3`) = Private IaaS; `postgres` (`172.28.2.30:5432`) / external PaaS DBaaS (`?sslmode=require`) = PaaS; React UI (`:4000`) = SaaS; `load_to_postgres.py` idempotent `172,893` metrics parity. |
+| **Unit II** — Virtualization & Elasticity | Container cgroup Resource Isolation, VM vs. Container, Elastic Scaling (`scale` profile), Graceful Decommission | `docker-compose.yml` (`deploy.resources`, `profiles: ["scale"]`), `scripts/scale_cluster.*`, `scripts/scale_down.*`, `benchmark_results.csv` | `docker inspect` cgroups (`512M` DN, `5G` NM); `3` runs each (`2DN+1NM`: `93.37s`, `3DN+1NM`: `97.14s` `0.96x`, `3DN+2NM`: `55.59s` `1.68x` `84.0%` eff.); `hdfs balancer` + live DN scaling `2 -> 3`. |
+| **Unit III** — Cloud Storage & Parallel Processing | HDFS Block Replication, Fault Tolerance, YARN Data Locality, Combiner, 2-Job Session & Co-purchase Chain | `mapper.py`, `reducer.py`, `session_*.py`, `copurchase_mapper.py`, `parity_check.py` | `11` x `16MB` blocks (`repl=2`), `100%` data availability on `datanode2` failure; Phase 7 YARN `application_1796143913744_0003` (`11` rack-local maps, `7,126` combined -> `1,025` keys); pandas parity `DIFFS = 0`. |
+| **Unit IV** — Cloud Analytics & Business Value | Clickstream Funnel, Bot Exclusion, Zipf/Pareto ABC, Product Quadrants, Co-purchase Lift, RFM, SMA Forecast | `analytics/insights.py`, `clickstream-ui/server/insights.js`, `app.py`, React BI tabs | `268,132` valid sessions (`8,436` bots excluded), `28.95%` session conv, `52.75%` cart abandonment, `18` Class A products (`81.4%` rev), top bundle `P1003+P1019` (`Lift 4.18`). |
+| **Unit V** — Governance, IAM & Cloud Economics | Dual-Role JWT & Server-Side RBAC (`admin` / `analyst`), Rolling-Window SLA Monitor, Multi-Cloud Cost Simulation, Shared Responsibility | `auth.js`, `sla_cost.js`, `config/sla.json`, `config/pricing.json`, `ClusterTab.jsx`, `/api/sla`, `/api/cost-estimate` | `401` unauthenticated, `403` analyst on admin endpoints; SLA `Met` (`33` requests, `100%` avail, `p95=13.46 ms`, batch `49.99 s`); 3-VM cost sim: `$0.0052/run` GCP, `$0.0065/run` Azure/AWS vs `$0` local. |
+| **Unit VI** — Cloud Security & VPC Networking | Dual-CIDR VPC (`public-tier` vs. `internal: true` `private-data-tier`), Static IPs, Bastion Gateway, Debug Localhost Profile | `docker-compose.yml`, `docker-compose.debug.yml`, `Dockerfile.dashboard` | `docker network inspect` dual CIDRs (`172.28.1.0/24`, `172.28.2.0/24`); host ports `9000/9870/8088/5432` unreachable; public-only container blocked (`TimeoutError`) reaching DataNode `172.28.2.11:9864`. |
+
+## ⚠️ Honest System Limitations
+1. **Single NameNode SPOF:** HDFS runs a single NameNode without ZooKeeper/JournalNode Active-Standby High Availability; losing `namenode` halts cluster metadata resolution until restarted.
+2. **Shared Single-Host Hardware:** All Docker containers (`namenode`, `datanode1..3`, `nodemanager1..2`, `postgres`, `dashboard-api`) share one physical Windows/WSL2 host (`16` logical CPUs, `7.459 GiB` Docker RAM), so scaling workers hits Amdahl's Law and CPU/RAM contention above host capacity.
+3. **Synthetic Workload:** Clickstream data (`2,000,000` rows, `seed=42`) is deterministically generated rather than ingested from live production web/mobile event streams (e.g., Kafka/Kinesis).
+4. **Short Observed SLA Window:** Availability (`100%`) and latency (`p50/p95/p99`) in `/api/sla` are measured only over the current in-memory rolling window (`<= 3600 s`, `min_sample_requests = 20`) since container start, not multi-month uptime.
+5. **Simulated Cloud Costs:** `/api/cost-estimate` outputs a **cost simulation** extrapolated from public on-demand VM/disk prices checked `2026-12-01` (`$0.067–$0.0832/hr`) and local single-host runtimes, excluding cloud egress, NAT gateway, or spot discounts; GCP/Azure block-disk rates carry `"ASSUMED - verify"`.
+6. **Optional External Managed DB:** Default deployment runs private containerized `postgres` (`172.28.2.30`); true multi-region hybrid persistence requires supplying a managed PaaS DBaaS `DATABASE_URL` (`?sslmode=require`, e.g., Neon/Supabase) in untracked `.env`.
+
+---
+
 ## 🔄 What Changed and Why
 Earlier baseline runs suffered from synthetic data flaws and incomplete cluster configuration:
 1. **Unrealistic Uniformity Fixed:** The old generator produced a flat `1.037` hourly max/min ratio, nearly identical ~16K views per product, only `19,000` sessions (median 105 events/session), `VIEW > SEARCH` (non-monotonic funnel), `42.7%` of purchases for products never viewed in the same session, and ~29.6h span instead of a documented window. The new `generate_data.py` fixes all of these over a deterministic 7-day UTC window (`2026-11-23` to `2026-11-29`) driven by an IST diurnal curve, Zipf product popularity, strict per-session product-level ordering, and ~3% bot sessions.
@@ -424,3 +445,15 @@ Internet / Host Browser (Public IP)
 - `analyst` role on `/api/pipeline` and `/api/history`: `403 Forbidden`.
 - `admin` role `/api/pipeline`: `200 OK` (`postgres.connected=true`, `runs_stored=1`, all 4 tiers `ACTIVE`, topology `"Private cloud compute (Docker/IaaS) + managed database (PaaS/DBaaS) + web analytics portal (SaaS)"`).
 - `admin` role `/api/history`: `200 OK`, returning enriched run `8d1626913189-4d45940c` (`rows=2000000`, `elapsed_seconds=49.99`, `views=708062`, `carts=221132`, `purchases=88781`, `total_sessions=268132`, `session_conversion_pct=28.95`).
+
+---
+
+## ✅ Syllabus Phase 7: End-to-End Reconciliation Verification
+- **HDFS Integrity (`hdfs fsck /ecommerce/raw/clickstream.csv`):** `HEALTHY` (`172894881 B`, `11` blocks, `2` live DataNodes, average replication `2.0`, missing blocks `0`, corrupt blocks `0`).
+- **YARN MapReduce Re-run (`application_1796143913744_0003`):** `PHASE7_YARN_EXIT=0`, `Launched map tasks=11`, `Rack-local map tasks=11`, `Map input records=2000001`, `Combine output records=7126`, `Reduce output records=1025`.
+- **Test, Lint & Build Suite:**
+  - `python -B -m pytest -q -p no:cacheprovider`: `33 passed in 12.05s`.
+  - `node --test clickstream-ui/server/auth.test.js clickstream-ui/server/sla_cost.test.js`: `5 passed` (`auth` `3`, `sla_cost` `2`).
+  - `npm --prefix clickstream-ui run lint` (`oxlint`): `0 warnings and 0 errors`.
+  - `npm --prefix clickstream-ui run build` (`vite build`): `✓ built in 927ms`.
+- **Live HTTP API Sweep (`http://127.0.0.1:4000`):** `/api/summary`, `/api/cluster`, `/api/sla`, `/api/cost-estimate`, `/api/pipeline`, and `/api/history` all returned `200 OK`.
