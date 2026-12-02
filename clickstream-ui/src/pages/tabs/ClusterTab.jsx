@@ -1,5 +1,5 @@
 import React, { useEffect, useState, lazy, Suspense } from 'react';
-import { fetchCluster, fetchSla, fetchCostEstimate } from '../../services/api.js';
+import { fetchCluster } from '../../services/api.js';
 import SourceBadge from '../../components/SourceBadge.jsx';
 import LoadingSkeleton from '../../components/LoadingSkeleton.jsx';
 import ErrorState from '../../components/ErrorState.jsx';
@@ -66,8 +66,6 @@ const PIPELINE_STAGES = [
 
 export default function ClusterTab() {
   const [cluster, setCluster] = useState(null);
-  const [sla, setSla] = useState(null);
-  const [costEstimate, setCostEstimate] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedStageId, setSelectedStageId] = useState('hdfs');
@@ -77,32 +75,18 @@ export default function ClusterTab() {
   const loadData = () => {
     setLoading(true);
     setError(null);
-    Promise.all([
-      fetchCluster(),
-      fetchSla().catch(() => null),
-      fetchCostEstimate().catch(() => null)
-    ])
-      .then(([clusterRes, slaRes, costRes]) => {
-        setCluster(clusterRes);
-        setSla(slaRes);
-        setCostEstimate(costRes);
-      })
+    fetchCluster()
+      .then((clusterRes) => setCluster(clusterRes))
       .catch((err) => setError(err.message || 'Error probing Hadoop cluster'))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     let ignore = false;
-    Promise.all([
-      fetchCluster(),
-      fetchSla().catch(() => null),
-      fetchCostEstimate().catch(() => null)
-    ])
-      .then(([clusterRes, slaRes, costRes]) => {
+    fetchCluster()
+      .then((clusterRes) => {
         if (!ignore) {
           setCluster(clusterRes);
-          setSla(slaRes);
-          setCostEstimate(costRes);
           setLoading(false);
         }
       })
@@ -323,123 +307,6 @@ export default function ClusterTab() {
         </div>
       </div>
 
-      {/* Phase 5A: SLA Compliance Monitor (Observed Rolling Window) */}
-      {sla && (
-        <div className="panel wide">
-          <div className="panel-title-row">
-            <div>
-              <h3>Service-Level Agreement (SLA) Compliance Monitor</h3>
-              <p className="sub">
-                Measured strictly over the observed rolling window ({sla.observed_window_seconds}s, {sla.request_count} sampled requests; minimum {sla.min_sample_requests} required).
-              </p>
-            </div>
-            <span
-              className={`sla-badge ${
-                sla.compliance === 'Met'
-                  ? 'sla-met'
-                  : sla.compliance === 'Breached'
-                    ? 'sla-breached'
-                    : 'sla-insufficient'
-              }`}
-            >
-              SLA Status: {sla.compliance}
-            </span>
-          </div>
-
-          <div className="sla-metrics-grid">
-            <div className="sla-stat-box">
-              <span>Observed Availability (Target ≥ {sla.targets?.availability_pct_min}%)</span>
-              <b>{sla.availability_pct !== null ? `${sla.availability_pct}%` : 'N/A'}</b>
-            </div>
-            <div className="sla-stat-box">
-              <span>API Latency p50 / p95 / p99</span>
-              <b>
-                {sla.latency_ms?.p50 ?? '—'} / {sla.latency_ms?.p95 ?? '—'} / {sla.latency_ms?.p99 ?? '—'} ms
-              </b>
-            </div>
-            <div className="sla-stat-box">
-              <span>API p95 Target (&lt; {sla.targets?.api_p95_ms_max} ms)</span>
-              <b>
-                {sla.target_checks?.p95_latency_met === null
-                  ? 'Pending sample'
-                  : sla.target_checks?.p95_latency_met
-                    ? 'MET'
-                    : 'BREACHED'}
-              </b>
-            </div>
-            <div className="sla-stat-box">
-              <span>Latest 2M Batch ({sla.latest_batch_config || 'N/A'}, Target &lt; {sla.targets?.batch_2m_seconds_max}s)</span>
-              <b>{sla.latest_batch_2m_seconds !== null ? `${sla.latest_batch_2m_seconds}s` : 'N/A'}</b>
-            </div>
-          </div>
-          <p className="sub" style={{ marginTop: 10 }}>{sla.note}</p>
-        </div>
-      )}
-
-      {/* Phase 5B: Cloud Cost and Billing Estimator (Simulation) */}
-      {costEstimate && (
-        <div className="panel wide">
-          <div className="panel-title-row">
-            <div>
-              <div className="flex-row items-center gap-2">
-                <h3>Cloud Cost and Billing Estimator</h3>
-                <span className="simulation-pill">SIMULATION</span>
-              </div>
-              <p className="sub">
-                {costEstimate.disclaimer} Rates checked {costEstimate.checked_date}. Baseline 2M runtime:{' '}
-                {costEstimate.benchmark_basis?.baseline_2m_mean_seconds}s ({costEstimate.benchmark_basis?.baseline_config}).
-              </p>
-            </div>
-            <div className="sla-stat-box" style={{ minWidth: 180 }}>
-              <span>Local Docker Run</span>
-              <b className="text-emerald">$0.00 / run</b>
-            </div>
-          </div>
-
-          <div className="table-wrapper" style={{ marginTop: 12 }}>
-            <table className="enterprise-table">
-              <thead>
-                <tr>
-                  <th>Provider &amp; VM (3-VM Cluster)</th>
-                  <th>Cluster $/hr</th>
-                  <th>Cost / 2M Job Run</th>
-                  <th>Cost / 1M Rows</th>
-                  <th>Monthly 24x7 (730h)</th>
-                  <th>Monthly On-Demand (30 runs)</th>
-                  <th>Disk Repl=2 vs Repl=3 ($/mo)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Local Docker</strong> (Single-host Compose)</td>
-                  <td>$0.0000</td>
-                  <td>$0.000000</td>
-                  <td>$0.000000</td>
-                  <td>$0.00</td>
-                  <td>$0.0000</td>
-                  <td>$0.00 vs $0.00</td>
-                </tr>
-                {Object.entries(costEstimate.providers || {}).map(([key, prov]) => (
-                  <tr key={key}>
-                    <td>
-                      <strong>{prov.label}</strong> ({prov.instance_type}, {prov.region})
-                    </td>
-                    <td>${prov.cluster_hourly_usd.toFixed(4)}</td>
-                    <td>${prov.cost_per_2m_job_run_usd.toFixed(6)}</td>
-                    <td>${prov.cost_per_1m_rows_usd.toFixed(6)}</td>
-                    <td>${prov.monthly_24x7_usd.toFixed(2)}</td>
-                    <td>${prov.monthly_on_demand_30runs_usd.toFixed(4)}</td>
-                    <td>
-                      ${prov.storage_repl2_provisioned_monthly_usd.toFixed(2)} vs $
-                      {prov.storage_repl3_provisioned_monthly_usd.toFixed(2)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

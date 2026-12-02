@@ -2806,6 +2806,37 @@ h4,
   color: var(--ink);
 }
 
+.rec-card-title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.priority-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.priority-badge.badge-high {
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.priority-badge.badge-medium {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.priority-badge.badge-low {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.14);
+}
+
 /* ── PHASE 5: SLA MONITOR & COST SIMULATOR CARDS ─────────────────────────── */
 .sla-badge {
   display: inline-flex;

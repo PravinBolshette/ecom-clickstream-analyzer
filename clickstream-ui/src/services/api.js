@@ -100,6 +100,10 @@ export async function fetchInsightsRecommendations() {
   return fetchJson('/api/insights/recommendations');
 }
 
+export async function fetchRecommendations() {
+  return fetchJson('/api/recommendations');
+}
+
 export async function fetchSla() {
   return fetchJson('/api/sla');
 }

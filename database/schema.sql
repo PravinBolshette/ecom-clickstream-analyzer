@@ -23,3 +23,16 @@ CREATE TABLE IF NOT EXISTS curated_metrics (
 
 CREATE INDEX IF NOT EXISTS idx_curated_metrics_type
     ON curated_metrics (metric_type);
+
+CREATE TABLE IF NOT EXISTS recommendations (
+    id SERIAL PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    rec_type TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    target_entity TEXT,
+    title TEXT NOT NULL,
+    action_text TEXT NOT NULL,
+    expected_impact TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(run_id, rec_type, title)
+);

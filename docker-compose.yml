@@ -220,6 +220,7 @@ services:
       - PORT=4000
       - NAMENODE_URL=http://namenode:9870
       - DATA_DIR=/workspace
+      - DATABASE_URL=${DATABASE_URL:-}
     volumes:
       - ./:/workspace:ro
     deploy:
